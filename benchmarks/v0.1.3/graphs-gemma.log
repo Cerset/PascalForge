@@ -1,0 +1,12 @@
+bench-gemma0-previous {"n_prompt": 256, "n_gen": 0, "samples_ts": [859.087, 869.346, 873.696], "avg_ts": 867.376243}
+bench-gemma0-previous {"n_prompt": 0, "n_gen": 128, "samples_ts": [60.7247, 60.8879, 60.8775], "avg_ts": 60.830028}
+bench-gemma1-candidate {"n_prompt": 256, "n_gen": 0, "samples_ts": [865.386, 868.39, 874.197], "avg_ts": 869.324473}
+bench-gemma1-candidate {"n_prompt": 0, "n_gen": 128, "samples_ts": [60.8302, 60.8579, 60.8734], "avg_ts": 60.853818}
+bench-gemma2-off {"n_prompt": 256, "n_gen": 0, "samples_ts": [830.338, 829.802, 833.943], "avg_ts": 831.360847}
+bench-gemma2-off {"n_prompt": 0, "n_gen": 128, "samples_ts": [49.8637, 49.8484, 49.8759], "avg_ts": 49.86266}
+bench-gemma3-off {"n_prompt": 256, "n_gen": 0, "samples_ts": [829.408, 831.829, 838.373], "avg_ts": 833.203504}
+bench-gemma3-off {"n_prompt": 0, "n_gen": 128, "samples_ts": [50.058, 50.0896, 50.0781], "avg_ts": 50.075232}
+bench-gemma4-candidate {"n_prompt": 256, "n_gen": 0, "samples_ts": [865.989, 874.224, 871.226], "avg_ts": 870.47956}
+bench-gemma4-candidate {"n_prompt": 0, "n_gen": 128, "samples_ts": [60.7741, 60.7649, 60.854], "avg_ts": 60.797692}
+bench-gemma5-previous {"n_prompt": 256, "n_gen": 0, "samples_ts": [863.722, 871.559, 876.17], "avg_ts": 870.483602}
+bench-gemma5-previous {"n_prompt": 0, "n_gen": 128, "samples_ts": [60.7814, 60.8733, 60.8733], "avg_ts": 60.842686}

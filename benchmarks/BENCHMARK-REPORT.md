@@ -1,6 +1,6 @@
-# Benchmark Report: Dual NVIDIA P104-100 (`sm_61`) — Vanilla `b13171` vs `v3` vs PascalForge `v0.1.1`
+# Historical benchmarks on two NVIDIA P104-100 GPUs
 
-> **Package note** — v0.1.2 ships the same CUDA patches as v0.1.1 under updated filenames. The measurements and GPU validation below were performed for v0.1.1.
+The `v5` rows in sections 1–5 describe the internal build used to benchmark Gemma 4 26B. Section 6 covers the public v0.1.1 patch, also packaged as v0.1.2. See [v0.1.3 validation](RELIABILITY.md) for the MMVQ fix, backend tests, Qwen regression and controlled ablations.
 
 The main server and offline throughput measurements were collected on identical hardware, driver, CUDA toolkit, compiler flags, power limit, and model configuration using **strict palindrome interleaving** to reduce thermal drift and run-order bias.
 
@@ -10,16 +10,16 @@ The main server and offline throughput measurements were collected on identical 
 - **Software**: `llama.cpp b13171` (`88405c1afe4557e6e90e078650d94d61a3a568aa`), CUDA 12.6, NVIDIA Driver 582.99, MSVC Release build (`CMAKE_CUDA_ARCHITECTURES=61-real`, `GGML_CUDA_FORCE_MMQ=ON`, `GGML_CUDA_NO_VMM=ON`, `GGML_CUDA_GRAPHS=ON`, `GGML_CUDA_FA=ON`, `GGML_CUDA_FA_QUANTS=q4_0-q4_0;q8_0-q8_0;f16-f16;bf16-bf16;f8_e4m3-f8_e4m3`).
 - **Model**: `gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf` (100% `Q4_0` linear weights & 262,144-vocab `lm_head`; 25 SWA layers with `D=256`, 5 Global layers with `D=512`) + `mmproj-F16.gguf` (CPU offloaded).
 - **Server parameters**: `--ctx-size 32768 --parallel 2 --kv-unified -ctk q8_0 -ctv q8_0 -fa on -ts 51,49 --batch-size 1024 --ubatch-size 256 --backend-sampling --cache-ram 0 --no-mmproj-offload`.
-- **Versioning & Raw Logs**: The tables below compare upstream **Vanilla `b13171`**, Kenneth Perry's **`v3`**, and **PascalForge `v0.1.1`**. The unmodified raw benchmark logs retain the original 8-round palindrome labels (`v4` = PascalForge `v0.1.0`, `v5` = PascalForge `v0.1.1`). The v0.1.1 release patch ([`pascalforge-b13171-v0.1.2.patch`](../patches/pascalforge-b13171-v0.1.2.patch)) adds offset-view alignment handling, multi-architecture guards, and `sm_62` launch-bound scoping on top of the benchmarked `v0.1.1` build; Section 6 reports its standalone verification.
-- **Raw logs**: [probe_palindrome.csv](probe_palindrome.csv) · [server_palindrome.log](server_palindrome.log) · [op_bench.log](op_bench.log) · [kld_quality.log](kld_quality.log).
+- The eight runs followed vanilla, v3, v4, v5, v5, v4, v3, vanilla. The [version map](../CHANGELOG.md) distinguishes the internal v4 and v5 builds from public releases. Several changes landed together. This comparison alone cannot measure the effect of CUDA Graphs.
+- [Probe records](probe_palindrome.csv), [server log](server_palindrome.log), [operator log](op_bench.log) and [KLD excerpts](kld_quality.log). The KLD file combines selected output lines. It contains no separate v4 run.
 
 ---
 
 ## 2. `llama-server` End-to-End Palindrome Results
 
-Two rounds per build × 5 synthetic requests per length (`seed=62`, `cache_prompt=false`, `max_tokens=32`). Numbers are the mean of round-1 and round-2 medians (`10/10` identical response SHA-256 across rounds for every build, and `10/10` bit-identical between `v0.1.0` and `v0.1.1`):
+Two rounds per build × 5 synthetic requests per length (`seed=62`, `cache_prompt=false`, `max_tokens=32`). Numbers are the mean of round-1 and round-2 medians (`10/10` identical response SHA-256 across rounds for every build, and `10/10` bit-identical between `v4` and `v5`):
 
-| Workload / Metric | Vanilla `b13171` | `v3` | **PascalForge `v0.1.1`** | **`v0.1.1` vs Vanilla** | **`v0.1.1` vs `v3`** |
+| Workload / Metric | Vanilla `b13171` | `v3` | **Internal `v5`** | **`v5` vs Vanilla** | **`v5` vs `v3`** |
 |---|---:|---:|---:|---:|---:|
 | **1,164 tok prompt (`n=95`) — `prompt_ms`** | 1,999.9 ms | 1,986.1 ms | **1,457.5 ms** | **-27.1%** (-542 ms) | **-26.6%** (-529 ms) |
 | **1,164 tok prompt (`n=95`) — Decode speed** | 38.93 t/s | 43.78 t/s | **60.00 t/s** | **+54.1%** | **+37.0%** |
@@ -30,7 +30,7 @@ Two rounds per build × 5 synthetic requests per length (`seed=62`, `cache_promp
 
 ### Extended Real-World Server Scenarios (Round-1 Head-to-Head)
 
-| Scenario | Vanilla `b13171` | `v3` | **PascalForge `v0.1.1`** | **`v0.1.1` vs Vanilla** | **`v0.1.1` vs `v3`** |
+| Scenario | Vanilla `b13171` | `v3` | **Internal `v5`** | **`v5` vs Vanilla** | **`v5` vs `v3`** |
 |---|---:|---:|---:|---:|---:|
 | SSE TTFT · 444 tok (decode) | 1,238.7 ms (37.0 t/s) | 1,224.4 ms (41.6 t/s) | **767.5 ms (60.6 t/s)** | **-38.0% / +64.0% tok/s** | **-37.3% / +45.7% tok/s** |
 | SSE TTFT · 1,843 tok (decode) | 2,501.4 ms (38.8 t/s) | 2,489.8 ms (43.3 t/s) | **1,975.1 ms (59.2 t/s)** | **-21.0% / +52.7% tok/s** | **-20.7% / +36.7% tok/s** |
@@ -40,15 +40,15 @@ Two rounds per build × 5 synthetic requests per length (`seed=62`, `cache_promp
 | Synthetic vision (32×32 PNG, CPU mmproj) | 3,867 ms (pass) | 3,852 ms (pass) | **3,672 ms (pass)** | Pass | Pass |
 | Tool calling (`get_weather`) | 596 ms (pass) | 624 ms (pass) | **539 ms (pass)** | Pass | Pass |
 | Min free VRAM across all tests (GPU0 / GPU1) | 373 / 830 MiB | 371 / 828 MiB | **454 / 912 MiB** | **+81 / +82 MiB free** | **+83 / +84 MiB free** |
-| Peak GPU temperature (GPU0 / GPU1) | 53 / 56 °C | 52 / 56 °C | **53 / 56 °C** | No thermal penalty | No thermal penalty |
+| Peak GPU temperature (GPU0 / GPU1) | 53 / 56 °C | 52 / 56 °C | **53 / 56 °C** | Same peak | Same peak |
 
 ---
 
 ## 3. Offline `probe.exe` Palindrome Results (Pure Model Inference)
 
-Two-round palindrome means. Every build achieved **42/42 `maxerr=0.0, KL=0.0`** self-determinism across rounds, and `v0.1.0` vs `v0.1.1` achieved **42/42 `maxerr=0.0, KL=0.0`** full-vocabulary FP32 logit identity (262,144 logits × 42 checkpoints):
+Two-round palindrome means. Every build achieved **42/42 `maxerr=0.0, KL=0.0`** self-determinism across rounds, and `v4` vs `v5` achieved **42/42 `maxerr=0.0, KL=0.0`** full-vocabulary FP32 logit identity (262,144 logits × 42 checkpoints):
 
-| Context | Metric | Vanilla `b13171` | `v3` | **PascalForge `v0.1.1`** | **`v0.1.1` vs Vanilla** | **`v0.1.1` vs `v3`** |
+| Context | Metric | Vanilla `b13171` | `v3` | **Internal `v5`** | **`v5` vs Vanilla** | **`v5` vs `v3`** |
 |---|---|---:|---:|---:|---:|---:|
 | **256** | Prefill (t/s) | 747.90 | 746.95 | **845.67** | **+13.1%** | **+13.2%** |
 | **256** | Decode (t/s) | 44.63 | 46.67 | **59.90** | **+34.2%** | **+28.3%** |
@@ -56,36 +56,65 @@ Two-round palindrome means. Every build achieved **42/42 `maxerr=0.0, KL=0.0`** 
 | **2,048** | Decode (t/s) | 37.73 | 42.26 | **57.01** | **+51.1%** | **+34.9%** |
 | **6,144** | Prefill (t/s) | 802.12 | 802.92 | **1,096.77** | **+36.7%** | **+36.6%** |
 | **6,144** | Decode (t/s) | 35.54 | 39.54 | **55.31** | **+55.6%** | **+39.9%** |
-| — | Peak VRAM GPU0 / GPU1 | 7,747 / 7,394 MiB | 7,747 / 7,394 MiB | **7,657 / 7,398 MiB** | **-90 MiB** | **-90 MiB** |
+| — | Peak VRAM GPU0 / GPU1 | 7,747 / 7,394 MiB | 7,747 / 7,394 MiB | **7,657 / 7,398 MiB** | −90 / +4 MiB | −90 / +4 MiB |
 
-Additional stress validation on `v0.1.1`:
-- **Dual-sequence probe (`twin.cpp`)**: Two 1,671-token sequences + 32 forced decode steps (both orders), 132 full-vocab logit dumps bit-identical between `v0.1.0` and `v0.1.1`.
+Offline peak usage fell by 90 MiB on GPU0 and rose by 4 MiB on GPU1. The server table records a different metric, minimum available memory. Neither table compares Q8_0 and F16 KV throughput.
+
+Additional stress validation on `v5` follows.
+- **Dual-sequence probe (`twin.cpp`)**: Two 1,671-token sequences + 32 forced decode steps (both orders), 132 full-vocab logit dumps bit-identical between `v4` and `v5`.
 - **2-slot & near-32K stability**: 12 alternating 2-slot rounds (24 requests) stabilized at `390 / 846 MiB` free VRAM; `31,318`-token near-limit prompt + follow-up short prompt + streaming cancellation slot release all passed.
 
 ---
 
 ## 4. Quality Audit (`llama-perplexity` KLD / PPL vs F16 KV Reference)
 
-Measured on a 73 KB multi-domain evaluation corpus. Both runs use the same quantized model weights. The reference (GT) uses `-fa off -ctk f16 -ctv f16`. Candidates use `-fa on -ctk q8_0 -ctv q8_0`.
+The 73,322-byte synthetic and public evaluation text (`eval_long.txt`) has SHA-256 `808228199fb37cd388f9b6f9678fb1b38e5ce2acbea1a720b69a2c97e657f124`. It is not distributed here. The same quantized Gemma weights were used throughout. Each row compares a Q8_0 KV run against a batch-matched vanilla run with F16 KV and FlashAttention off.
 
-| Path | Metric (closer to GT is better) | Vanilla `b13171` | `v3` | **PascalForge `v0.1.1`** | Takeaway |
-|---|---|---:|---:|---:|---|
-| **Decode `M=1`**<br>(`c=2048, b=1`, 1,023 tok) | Mean KLD | `0.06333 ± 0.00612` | `0.04666 ± 0.00482` | **`0.04695 ± 0.00512`** | **`v0.1.1` is 25.9% lower KLD than vanilla** |
-| | Median / 95% / 99% KLD | `0.0178 / 0.232 / 0.775` | `0.0131 / 0.173 / 0.535` | **`0.0120 / 0.170 / 0.523`** | **Best across all quantiles** |
-| | RMS Δp / Same top-1 | `4.67%` / `89.54%` | `4.28%` / `91.50%` | **`4.08%`** / `90.42%` | **Lowest RMS Δp** |
-| **Decode `M=2`**<br>(`c=2048, b=2`, 1,023 tok) | Mean PPL (`GT=213.38`) | `226.81 ± 35.37` | `229.53 ± 35.85` | **`225.63 ± 35.21`** | **Closest to GT** |
-| | Mean ln(PPL(Q)/PPL(GT)) | `0.06104 ± 0.01717` | `0.07294 ± 0.01741` | **`0.05579 ± 0.01692`** | **Lowest PPL drift** |
-| | Mean KLD / Same top-1 | `0.04294` / `90.52%` | `0.05135` / `90.71%` | `0.05129` / **`90.91%`** | **Highest top-1 agreement** |
-| **Prefill `M=256`**<br>(`c=2048, b=256`, 3,069 tok) | Cor(ln PPL) / Same top-1 | `98.24%` / `88.04%` | `98.24%` / `88.04%` | **`98.36%` / `88.30%`** | **Highest correlation & top-1** |
-| | Mean KLD / 99% KLD / RMS Δp | `0.1013` / `1.333` / `7.56%` | `0.1013` / `1.333` / `7.56%` | `0.1067` / **`1.320` / `7.51%`** | Higher mean KLD, lower 99th percentile |
+| Batch | Positions | Vanilla mean KLD | `v3` mean KLD | `v5` mean KLD |
+|---|---:|---:|---:|---:|
+| M=1 | 1,023 | 0.063330 ± 0.006122 | 0.046662 ± 0.004816 | 0.046949 ± 0.005116 |
+| M=2 | 1,023 | 0.042943 ± 0.003550 | 0.051350 ± 0.004621 | 0.051286 ± 0.004580 |
+| M=256 | 3,069 | 0.101292 ± 0.005014 | 0.101292 ± 0.005014 | 0.106737 ± 0.006317 |
 
----
+| Batch | Metric | Vanilla | `v3` | `v5` |
+|---|---|---:|---:|---:|
+| M=1 | Mean PPL | 235.47 | 229.47 | 237.32 |
+| M=1 | Median / 95% / 99% KLD | 0.0178 / 0.232 / 0.775 | 0.0131 / 0.173 / 0.535 | 0.0120 / 0.170 / 0.523 |
+| M=1 | Same top-1 | 89.54% | 91.50% | 90.42% |
+| M=2 | Mean PPL | 226.81 | 229.53 | 225.63 |
+| M=2 | Same top-1 | 90.52% | 90.71% | 90.91% |
+| M=256 | Mean PPL | 59.00 | 59.00 | 59.65 |
+| M=256 | Same top-1 | 88.04% | 88.04% | 88.30% |
+| M=256 | 99% / 99.9% / maximum KLD | 1.333 / 3.190 / 4.353 | 1.333 / 3.190 / 4.353 | 1.320 / 4.232 / 10.945 |
 
-The upper tail at M=256 deserves a separate look. Across 3,069 positions, the 99.9th percentile KLD increased from 3.190 to 4.232 and the maximum rose from 4.353 to 10.945. At M=1, mean PPL rose from 235.47 to 237.32. These measurements do not isolate the cause or establish a change in perceived chat quality. See the [raw measurements](kld_quality.log).
+Mean KLD fell at M=1 and rose at M=2 and M=256. The maximum at M=256 comes from one position. The tool's reported uncertainties describe the scored positions. They do not capture variation across corpora or establish how often such outliers occur in use. See the [ablation](RELIABILITY.md) for what changes at the peak.
+
+The original commands below use Bash notation. Set `MODEL` and `CORPUS` to the Gemma GGUF and text file. Point `VANILLA`, `V3` and `V5` to the corresponding binaries in separate directories with their own libraries.
+
+```bash
+set -e
+export CUDA_DEVICE_ORDER=PCI_BUS_ID
+for m in 1 2 256
+do
+    chunks=1
+    if [ "$m" = 256 ]
+    then
+        chunks=3
+    fi
+    args=(-m "$MODEL" -f "$CORPUS" -ngl 999 -ts 51,49 -t 12 -c 2048 -b "$m" -ub "$m" --chunks "$chunks" --kl-divergence-base "base-$m.kld")
+    "$VANILLA" "${args[@]}" -fa off -ctk f16 -ctv f16
+    for exe in "$VANILLA" "$V3" "$V5"
+    do
+        "$exe" "${args[@]}" -fa on -ctk q8_0 -ctv q8_0 --kl-divergence
+    done
+done
+```
+
+The [b13171 implementation](https://github.com/ggml-org/llama.cpp/blob/88405c1afe4557e6e90e078650d94d61a3a568aa/tools/perplexity/perplexity.cpp) computes `Final estimate` from the original target logits. It clips saved logits at the row maximum minus 16 and quantizes them to 16 bits. The comparison reconstructs `Mean PPL(base)` from those saved values and includes reference log probabilities above −16 in the KLD sum. The two PPL estimates can differ, especially for unlikely targets. At M=256 they were 59.7561 and 57.9040. The excerpts alone cannot quantify each source of error.
 
 ## 5. Single-Operator Microbenchmarks & Pure-FP32 Accuracy (`op_bench --verify`, GPU1)
 
-| Operator (Gemma 4 real shapes) | Vanilla `b13171` | `v3` | **PascalForge `v0.1.1`** | **`v0.1.1` vs Vanilla** | **`v0.1.1` vs `v3`** | `v0.1.1` FP32 `rel_l2` |
+| Operator (Gemma 4 real shapes) | Vanilla `b13171` | `v3` | **Internal `v5`** | **`v5` vs Vanilla** | **`v5` vs `v3`** | `v5` FP32 `rel_l2` |
 |---|---:|---:|---:|---:|---:|---:|
 | `dense_q_2816x4096_m256` | 0.576 ms | 0.573 ms | **0.494 ms** | **-14.2%** | **-13.8%** | `0.000729` (same as vanilla) |
 | `moe_gu_2816x1408_m256` (128E top-8) | 3.751 ms | 3.723 ms | **3.055 ms** | **-18.6%** | **-17.9%** | `0.000486` (same as vanilla) |
@@ -98,11 +127,11 @@ The upper tail at M=256 deserves a separate look. Across 3,069 positions, the 99
 | `mmvq_lmh_2816x65536_m1` | 0.485 ms | 0.485 ms | **0.421 ms** | **-13.2%** | **-13.2%** | — |
 | `mmvq_moe_gu / dn m1` | 0.096 / 0.064 ms | 0.096 / 0.064 ms | **0.082 / 0.050 ms** | **-14.6% / -21.9%** | **-14.6% / -21.9%** | — |
 
-A dash means the log has no FP32 check for that exact shape. At `D=512`, the checks for M=256 and M=1 used 2,048 KV entries. The measured `v0.1.1` relative L2 errors were 0.000374 and 0.000000 (rounded), respectively. The 6,144-entry rows above report timings for the larger workload.
+A dash means the log has no FP32 check for that exact shape. At `D=512`, the checks for M=256 and M=1 used 2,048 KV entries. The measured `v5` relative L2 errors were 0.000374 and 0.000000 (rounded), respectively. The 6,144-entry rows above report timings for the larger workload.
 
 ## 6. `v0.1.1` Release Validation
 
-We applied the v0.1.1 standalone patch (now packaged as `patches/pascalforge-b13171-v0.1.2.patch`) to clean `b13171` (resulting Git tree `a66254846710aed1b1fdc6bfa45afc085434c52a`) and verified the CUDA source files against the build inputs. We built and linked `ggml-cuda.dll` for `61-real` with CUDA 12.6 and MSVC. The following checks ran on P104-100 hardware:
+We applied the v0.1.1 standalone patch (also distributed in [v0.1.2](https://github.com/Cerset/PascalForge/releases/tag/v0.1.2)) to clean `b13171` (resulting Git tree `a66254846710aed1b1fdc6bfa45afc085434c52a`) and verified the CUDA source files against the build inputs. We built and linked `ggml-cuda.dll` for `61-real` with CUDA 12.6 and MSVC. The following checks ran on P104-100 hardware:
 
 | Check | Result |
 |---|---|

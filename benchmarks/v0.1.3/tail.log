@@ -1,0 +1,121 @@
+=== old-tail ===
+ggml_cuda_init: found 2 CUDA devices (Total VRAM: 16220 MiB):
+  Device 0: NVIDIA P104-100, compute capability 6.1, VMM: no, VRAM: 8110 MiB
+  Device 1: NVIDIA P104-100, compute capability 6.1, VMM: no, VRAM: 8110 MiB
+FAIL k=160 rows=1 tokens=1 moe=1 glu=0 round=0 index=3 got=2.32544 expected=-1.23457e+06
+FAIL k=160 rows=1 tokens=1 moe=1 glu=0 round=1 index=1 got=0.310059 expected=0
+FAIL k=160 rows=1 tokens=1 moe=1 glu=0 round=2 index=2 got=1.55029 expected=0
+FAIL k=160 rows=1 tokens=1 moe=1 glu=0 round=3 index=2 got=0 expected=0.930176
+FAIL k=160 rows=1 tokens=1 moe=1 glu=0 round=4 index=2 got=0.620117 expected=1.39526
+FAIL k=160 rows=1 tokens=1 moe=1 glu=0 round=5 index=3 got=2.32544 expected=-1.23457e+06
+FAIL k=160 rows=1 tokens=1 moe=1 glu=0 round=6 index=1 got=0.310059 expected=0.930176
+FAIL k=160 rows=1 tokens=1 moe=1 glu=0 round=7 index=1 got=0.465088 expected=1.24023
+FAIL k=2848 rows=1 tokens=1 moe=1 glu=0 round=0 index=3 got=41.3928 expected=-1.23457e+06
+FAIL k=2848 rows=1 tokens=1 moe=1 glu=0 round=1 index=1 got=5.51904 expected=0
+FAIL k=2848 rows=1 tokens=1 moe=1 glu=0 round=2 index=2 got=27.5952 expected=0
+FAIL k=2848 rows=1 tokens=1 moe=1 glu=0 round=3 index=2 got=-15239 expected=16.5571
+FAIL k=2848 rows=1 tokens=1 moe=1 glu=0 round=4 index=2 got=11.0381 expected=24.8357
+FAIL k=2848 rows=1 tokens=1 moe=1 glu=0 round=5 index=1 got=-7619.5 expected=0
+FAIL k=2848 rows=1 tokens=1 moe=1 glu=0 round=6 index=1 got=5.51904 expected=16.5571
+FAIL k=2848 rows=1 tokens=1 moe=1 glu=0 round=7 index=2 got=27.5952 expected=8.27856
+rows=1 cumulative=8/10
+FAIL k=160 rows=7 tokens=1 moe=1 glu=0 round=0 index=14 got=4.65088 expected=10.2319
+FAIL k=160 rows=7 tokens=1 moe=1 glu=0 round=1 index=7 got=1.24023 expected=0
+FAIL k=160 rows=7 tokens=1 moe=1 glu=0 round=2 index=14 got=8.9917 expected=0
+FAIL k=160 rows=7 tokens=1 moe=1 glu=0 round=3 index=14 got=0 expected=3.7207
+FAIL k=160 rows=7 tokens=1 moe=1 glu=0 round=4 index=14 got=2.48047 expected=6.97632
+FAIL k=160 rows=7 tokens=1 moe=1 glu=0 round=5 index=21 got=13.4875 expected=-1.23457e+06
+FAIL k=160 rows=7 tokens=1 moe=1 glu=0 round=6 index=7 got=1.24023 expected=4.65088
+FAIL k=160 rows=7 tokens=1 moe=1 glu=0 round=7 index=7 got=2.32544 expected=6.82129
+FAIL k=2848 rows=7 tokens=1 moe=1 glu=0 round=0 index=21 got=240.078 expected=-1.23457e+06
+FAIL k=2848 rows=7 tokens=1 moe=1 glu=0 round=1 index=7 got=22.0762 expected=0
+FAIL k=2848 rows=7 tokens=1 moe=1 glu=0 round=2 index=14 got=160.052 expected=0
+FAIL k=2848 rows=7 tokens=1 moe=1 glu=0 round=3 index=14 got=-13863.2 expected=66.2285
+FAIL k=2848 rows=7 tokens=1 moe=1 glu=0 round=4 index=21 got=182.128 expected=-1.23457e+06
+FAIL k=2848 rows=7 tokens=1 moe=1 glu=0 round=5 index=7 got=-6931.58 expected=0
+FAIL k=2848 rows=7 tokens=1 moe=1 glu=0 round=6 index=7 got=22.0762 expected=82.7856
+FAIL k=2848 rows=7 tokens=1 moe=1 glu=0 round=7 index=7 got=41.3928 expected=121.419
+rows=7 cumulative=16/20
+FAIL k=160 rows=13 tokens=1 moe=1 glu=0 round=0 index=26 got=8.37158 expected=18.6035
+FAIL k=160 rows=13 tokens=1 moe=1 glu=0 round=1 index=13 got=2.17041 expected=0
+FAIL k=160 rows=13 tokens=1 moe=1 glu=0 round=2 index=26 got=16.4331 expected=0
+FAIL k=160 rows=13 tokens=1 moe=1 glu=0 round=3 index=13 got=6.20117 expected=16.4331
+FAIL k=160 rows=13 tokens=1 moe=1 glu=0 round=4 index=26 got=4.34082 expected=12.5574
+FAIL k=160 rows=13 tokens=1 moe=1 glu=0 round=5 index=15 got=-61.2366 expected=0
+FAIL k=160 rows=13 tokens=1 moe=1 glu=0 round=6 index=13 got=2.17041 expected=8.37158
+FAIL k=160 rows=13 tokens=1 moe=1 glu=0 round=7 index=13 got=4.18579 expected=12.4023
+FAIL k=2848 rows=13 tokens=1 moe=1 glu=0 round=0 index=26 got=149.014 expected=331.143
+FAIL k=2848 rows=13 tokens=1 moe=1 glu=0 round=1 index=13 got=38.6333 expected=0
+FAIL k=2848 rows=13 tokens=1 moe=1 glu=0 round=2 index=26 got=292.509 expected=0
+FAIL k=2848 rows=13 tokens=1 moe=1 glu=0 round=3 index=13 got=110.381 expected=292.509
+FAIL k=2848 rows=13 tokens=1 moe=1 glu=0 round=4 index=26 got=77.2666 expected=223.521
+FAIL k=2848 rows=13 tokens=1 moe=1 glu=0 round=5 index=13 got=-7309.05 expected=0
+FAIL k=2848 rows=13 tokens=1 moe=1 glu=0 round=6 index=13 got=38.6333 expected=149.014
+FAIL k=2848 rows=13 tokens=1 moe=1 glu=0 round=7 index=26 got=292.509 expected=8.27856
+rows=13 cumulative=24/30
+rows=32 cumulative=34/40
+FAIL k=160 rows=33 tokens=1 moe=1 glu=0 round=0 index=66 got=20.7739 expected=46.5088
+FAIL k=160 rows=33 tokens=1 moe=1 glu=0 round=1 index=33 got=5.271 expected=0
+FAIL k=160 rows=33 tokens=1 moe=1 glu=0 round=2 index=33 got=10.387 expected=31.0059
+FAIL k=160 rows=33 tokens=1 moe=1 glu=0 round=3 index=66 got=0 expected=15.813
+FAIL k=160 rows=33 tokens=1 moe=1 glu=0 round=4 index=66 got=10.542 expected=31.1609
+FAIL k=160 rows=33 tokens=1 moe=1 glu=0 round=5 index=35 got=-371.683 expected=0
+FAIL k=160 rows=33 tokens=1 moe=1 glu=0 round=6 index=33 got=5.271 expected=20.7739
+FAIL k=160 rows=33 tokens=1 moe=1 glu=0 round=7 index=33 got=10.387 expected=31.0059
+FAIL k=2848 rows=33 tokens=1 moe=1 glu=0 round=0 index=66 got=369.776 expected=827.856
+FAIL k=2848 rows=33 tokens=1 moe=1 glu=0 round=1 index=33 got=93.8237 expected=0
+FAIL k=2848 rows=33 tokens=1 moe=1 glu=0 round=2 index=33 got=184.888 expected=551.904
+FAIL k=2848 rows=33 tokens=1 moe=1 glu=0 round=3 index=33 got=275.952 expected=734.033
+FAIL k=2848 rows=33 tokens=1 moe=1 glu=0 round=4 index=66 got=187.647 expected=554.664
+FAIL k=2848 rows=33 tokens=1 moe=1 glu=0 round=5 index=33 got=-7619.5 expected=0
+FAIL k=2848 rows=33 tokens=1 moe=1 glu=0 round=6 index=33 got=93.8237 expected=369.776
+FAIL k=2848 rows=33 tokens=1 moe=1 glu=0 round=7 index=33 got=184.888 expected=551.904
+rows=33 cumulative=42/50
+FAIL k=160 rows=34 tokens=1 moe=1 glu=0 round=0 index=68 got=21.394 expected=47.9041
+FAIL k=160 rows=34 tokens=1 moe=1 glu=0 round=1 index=34 got=5.42603 expected=0
+FAIL k=160 rows=34 tokens=1 moe=1 glu=0 round=2 index=34 got=10.697 expected=31.936
+FAIL k=160 rows=34 tokens=1 moe=1 glu=0 round=3 index=68 got=0 expected=16.2781
+FAIL k=160 rows=34 tokens=1 moe=1 glu=0 round=4 index=68 got=10.8521 expected=32.0911
+FAIL k=160 rows=34 tokens=1 moe=1 glu=0 round=5 index=36 got=-371.683 expected=0
+FAIL k=160 rows=34 tokens=1 moe=1 glu=0 round=6 index=34 got=5.42603 expected=21.394
+FAIL k=160 rows=34 tokens=1 moe=1 glu=0 round=7 index=68 got=42.478 expected=0.465088
+FAIL k=2848 rows=34 tokens=1 moe=1 glu=0 round=0 index=68 got=380.814 expected=852.692
+FAIL k=2848 rows=34 tokens=1 moe=1 glu=0 round=1 index=34 got=96.5833 expected=0
+FAIL k=2848 rows=34 tokens=1 moe=1 glu=0 round=2 index=34 got=190.407 expected=568.461
+FAIL k=2848 rows=34 tokens=1 moe=1 glu=0 round=3 index=68 got=-15239 expected=289.75
+FAIL k=2848 rows=34 tokens=1 moe=1 glu=0 round=4 index=102 got=852.692 expected=-1.23457e+06
+FAIL k=2848 rows=34 tokens=1 moe=1 glu=0 round=5 index=34 got=-7619.5 expected=0
+FAIL k=2848 rows=34 tokens=1 moe=1 glu=0 round=6 index=34 got=96.5833 expected=380.814
+FAIL k=2848 rows=34 tokens=1 moe=1 glu=0 round=7 index=68 got=756.109 expected=8.27856
+rows=34 cumulative=50/60
+FAIL k=160 rows=36 tokens=1 moe=1 glu=0 round=0 index=72 got=22.6343 expected=50.6946
+FAIL k=160 rows=36 tokens=1 moe=1 glu=0 round=1 index=36 got=5.73608 expected=0
+FAIL k=160 rows=36 tokens=1 moe=1 glu=0 round=2 index=36 got=11.3171 expected=33.7964
+FAIL k=160 rows=36 tokens=1 moe=1 glu=0 round=3 index=36 got=16.8982 expected=44.9585
+FAIL k=160 rows=36 tokens=1 moe=1 glu=0 round=4 index=72 got=11.4722 expected=33.9514
+FAIL k=160 rows=36 tokens=1 moe=1 glu=0 round=5 index=38 got=-269.611 expected=0
+FAIL k=160 rows=36 tokens=1 moe=1 glu=0 round=6 index=36 got=5.73608 expected=22.6343
+FAIL k=160 rows=36 tokens=1 moe=1 glu=0 round=7 index=36 got=11.3171 expected=33.7964
+FAIL k=2848 rows=36 tokens=1 moe=1 glu=0 round=0 index=72 got=402.89 expected=902.364
+FAIL k=2848 rows=36 tokens=1 moe=1 glu=0 round=1 index=36 got=102.102 expected=0
+FAIL k=2848 rows=36 tokens=1 moe=1 glu=0 round=2 index=36 got=201.445 expected=601.576
+FAIL k=2848 rows=36 tokens=1 moe=1 glu=0 round=3 index=36 got=300.788 expected=800.261
+FAIL k=2848 rows=36 tokens=1 moe=1 glu=0 round=4 index=72 got=204.205 expected=604.335
+FAIL k=2848 rows=36 tokens=1 moe=1 glu=0 round=5 index=36 got=-7568.46 expected=0
+FAIL k=2848 rows=36 tokens=1 moe=1 glu=0 round=6 index=36 got=102.102 expected=402.89
+FAIL k=2848 rows=36 tokens=1 moe=1 glu=0 round=7 index=36 got=201.445 expected=601.576
+rows=36 cumulative=58/70
+rows=40 cumulative=68/80
+
+=== tail ===
+ggml_cuda_init: found 2 CUDA devices (Total VRAM: 16220 MiB):
+  Device 0: NVIDIA P104-100, compute capability 6.1, VMM: no, VRAM: 8110 MiB
+  Device 1: NVIDIA P104-100, compute capability 6.1, VMM: no, VRAM: 8110 MiB
+rows=1 cumulative=10/10
+rows=7 cumulative=20/20
+rows=13 cumulative=30/30
+rows=32 cumulative=40/40
+rows=33 cumulative=50/50
+rows=34 cumulative=60/60
+rows=36 cumulative=70/70
+rows=40 cumulative=80/80

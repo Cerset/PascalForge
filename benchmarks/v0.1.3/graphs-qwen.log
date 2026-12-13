@@ -1,0 +1,8 @@
+bench-qwen0-candidate {"n_prompt": 256, "n_gen": 0, "samples_ts": [4923.45, 5204.63, 5158.96], "avg_ts": 5095.677963}
+bench-qwen0-candidate {"n_prompt": 0, "n_gen": 128, "samples_ts": [171.255, 171.741, 171.706], "avg_ts": 171.567175}
+bench-qwen1-off {"n_prompt": 256, "n_gen": 0, "samples_ts": [4769, 4776.16, 4765.02], "avg_ts": 4770.060418}
+bench-qwen1-off {"n_prompt": 0, "n_gen": 128, "samples_ts": [123.27, 123.336, 123.275], "avg_ts": 123.293595}
+bench-qwen2-off {"n_prompt": 256, "n_gen": 0, "samples_ts": [4755.99, 4751.44, 4767.54], "avg_ts": 4758.323846}
+bench-qwen2-off {"n_prompt": 0, "n_gen": 128, "samples_ts": [123.364, 123.382, 123.37], "avg_ts": 123.371627}
+bench-qwen3-candidate {"n_prompt": 256, "n_gen": 0, "samples_ts": [4936.8, 5196.71, 5188.62], "avg_ts": 5107.378053}
+bench-qwen3-candidate {"n_prompt": 0, "n_gen": 128, "samples_ts": [170.9, 171.651, 171.62], "avg_ts": 171.390054}

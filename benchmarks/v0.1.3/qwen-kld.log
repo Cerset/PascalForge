@@ -1,0 +1,71 @@
+=== qwen-gt ===
+0.01.327.015 I perplexity: calculating perplexity over 20 chunks, n_ctx=512, batch_size=256, n_seq=1
+0.09.539.680 I Final estimate: PPL = 9.4987 +/- 0.41631
+
+=== qwen-vanilla ===
+0.01.245.855 I kl_divergence: computing over 20 chunks, n_ctx=512, batch_size=256, n_seq=1
+PF_PEAK chunk=0 logit_position=407 KLD=0.02296523
+PF_PEAK chunk=1 logit_position=257 KLD=0.03524233
+PF_PEAK chunk=2 logit_position=308 KLD=0.03374955
+PF_PEAK chunk=3 logit_position=421 KLD=0.01306706
+PF_PEAK chunk=4 logit_position=496 KLD=0.02761919
+PF_PEAK chunk=5 logit_position=264 KLD=0.02488446
+PF_PEAK chunk=6 logit_position=342 KLD=0.02493520
+PF_PEAK chunk=7 logit_position=442 KLD=0.01558507
+PF_PEAK chunk=8 logit_position=331 KLD=0.07792104
+PF_PEAK chunk=9 logit_position=332 KLD=0.12477440
+PF_PEAK chunk=10 logit_position=452 KLD=0.01858990
+PF_PEAK chunk=11 logit_position=434 KLD=0.03428711
+PF_PEAK chunk=12 logit_position=507 KLD=0.04138338
+PF_PEAK chunk=13 logit_position=465 KLD=0.04375462
+PF_PEAK chunk=14 logit_position=284 KLD=0.02667047
+PF_PEAK chunk=15 logit_position=403 KLD=0.03377140
+PF_PEAK chunk=16 logit_position=364 KLD=0.06385096
+PF_PEAK chunk=17 logit_position=281 KLD=0.03258988
+PF_PEAK chunk=18 logit_position=510 KLD=0.03974731
+PF_PEAK chunk=19 logit_position=321 KLD=0.05003734
+Mean PPL(Q)                   :   9.515748 ±   0.417326
+Mean PPL(base)                :   9.495951 ±   0.416019
+Mean PPL(Q)/PPL(base)         :   1.002085 ±   0.001203
+Mean PPL(Q)-PPL(base)         :   0.019797 ±   0.011478
+Mean    KLD:   0.002201 ±   0.000062
+Maximum KLD:   0.124774
+99.9%   KLD:   0.042652
+99.0%   KLD:   0.019228
+Median  KLD:   0.000838
+RMS Δp    :  1.241 ± 0.039 %
+Same top p: 98.373 ± 0.177 %
+
+=== qwen-default ===
+0.01.343.845 I kl_divergence: computing over 20 chunks, n_ctx=512, batch_size=256, n_seq=1
+PF_PEAK chunk=0 logit_position=407 KLD=0.02296523
+PF_PEAK chunk=1 logit_position=257 KLD=0.03524233
+PF_PEAK chunk=2 logit_position=308 KLD=0.03374955
+PF_PEAK chunk=3 logit_position=421 KLD=0.01306706
+PF_PEAK chunk=4 logit_position=496 KLD=0.02761919
+PF_PEAK chunk=5 logit_position=264 KLD=0.02488446
+PF_PEAK chunk=6 logit_position=342 KLD=0.02493520
+PF_PEAK chunk=7 logit_position=442 KLD=0.01558507
+PF_PEAK chunk=8 logit_position=331 KLD=0.07792104
+PF_PEAK chunk=9 logit_position=332 KLD=0.12477440
+PF_PEAK chunk=10 logit_position=452 KLD=0.01858990
+PF_PEAK chunk=11 logit_position=434 KLD=0.03428711
+PF_PEAK chunk=12 logit_position=507 KLD=0.04138338
+PF_PEAK chunk=13 logit_position=465 KLD=0.04375462
+PF_PEAK chunk=14 logit_position=284 KLD=0.02667047
+PF_PEAK chunk=15 logit_position=403 KLD=0.03377140
+PF_PEAK chunk=16 logit_position=364 KLD=0.06385096
+PF_PEAK chunk=17 logit_position=281 KLD=0.03258988
+PF_PEAK chunk=18 logit_position=510 KLD=0.03974731
+PF_PEAK chunk=19 logit_position=321 KLD=0.05003734
+Mean PPL(Q)                   :   9.515748 ±   0.417326
+Mean PPL(base)                :   9.495951 ±   0.416019
+Mean PPL(Q)/PPL(base)         :   1.002085 ±   0.001203
+Mean PPL(Q)-PPL(base)         :   0.019797 ±   0.011478
+Mean    KLD:   0.002201 ±   0.000062
+Maximum KLD:   0.124774
+99.9%   KLD:   0.042652
+99.0%   KLD:   0.019228
+Median  KLD:   0.000838
+RMS Δp    :  1.241 ± 0.039 %
+Same top p: 98.373 ± 0.177 %

@@ -1,0 +1,56 @@
+=== micro-0-previous ===
+MUL_MAT K=2816 rows=65536 n=1 median_us=418.007
+MUL_MAT_ID K=2816 rows=1408 n=1 median_us=79.509
+MUL_MAT_ID K=704 rows=2816 n=1 median_us=46.800
+MUL_MAT K=2816 rows=65536 n=2 median_us=483.463
+MUL_MAT_ID K=2816 rows=1408 n=2 median_us=153.470
+MUL_MAT_ID K=704 rows=2816 n=2 median_us=86.493
+=== micro-1-candidate ===
+MUL_MAT K=2816 rows=65536 n=1 median_us=417.656
+MUL_MAT_ID K=2816 rows=1408 n=1 median_us=79.493
+MUL_MAT_ID K=704 rows=2816 n=1 median_us=46.689
+MUL_MAT K=2816 rows=65536 n=2 median_us=483.611
+MUL_MAT_ID K=2816 rows=1408 n=2 median_us=153.416
+MUL_MAT_ID K=704 rows=2816 n=2 median_us=86.907
+=== micro-2-candidate ===
+MUL_MAT K=2816 rows=65536 n=1 median_us=417.904
+MUL_MAT_ID K=2816 rows=1408 n=1 median_us=79.436
+MUL_MAT_ID K=704 rows=2816 n=1 median_us=46.761
+MUL_MAT K=2816 rows=65536 n=2 median_us=483.592
+MUL_MAT_ID K=2816 rows=1408 n=2 median_us=153.171
+MUL_MAT_ID K=704 rows=2816 n=2 median_us=87.016
+=== micro-3-previous ===
+MUL_MAT K=2816 rows=65536 n=1 median_us=418.058
+MUL_MAT_ID K=2816 rows=1408 n=1 median_us=79.694
+MUL_MAT_ID K=704 rows=2816 n=1 median_us=46.811
+MUL_MAT K=2816 rows=65536 n=2 median_us=483.329
+MUL_MAT_ID K=2816 rows=1408 n=2 median_us=153.540
+MUL_MAT_ID K=704 rows=2816 n=2 median_us=86.561
+=== micro-4-candidate ===
+MUL_MAT K=2816 rows=65536 n=1 median_us=417.677
+MUL_MAT_ID K=2816 rows=1408 n=1 median_us=79.535
+MUL_MAT_ID K=704 rows=2816 n=1 median_us=46.721
+MUL_MAT K=2816 rows=65536 n=2 median_us=483.549
+MUL_MAT_ID K=2816 rows=1408 n=2 median_us=153.278
+MUL_MAT_ID K=704 rows=2816 n=2 median_us=86.897
+=== micro-5-previous ===
+MUL_MAT K=2816 rows=65536 n=1 median_us=417.801
+MUL_MAT_ID K=2816 rows=1408 n=1 median_us=79.641
+MUL_MAT_ID K=704 rows=2816 n=1 median_us=46.801
+MUL_MAT K=2816 rows=65536 n=2 median_us=483.373
+MUL_MAT_ID K=2816 rows=1408 n=2 median_us=153.632
+MUL_MAT_ID K=704 rows=2816 n=2 median_us=86.688
+=== micro-6-previous ===
+MUL_MAT K=2816 rows=65536 n=1 median_us=417.914
+MUL_MAT_ID K=2816 rows=1408 n=1 median_us=79.579
+MUL_MAT_ID K=704 rows=2816 n=1 median_us=46.858
+MUL_MAT K=2816 rows=65536 n=2 median_us=483.311
+MUL_MAT_ID K=2816 rows=1408 n=2 median_us=153.487
+MUL_MAT_ID K=704 rows=2816 n=2 median_us=86.576
+=== micro-7-candidate ===
+MUL_MAT K=2816 rows=65536 n=1 median_us=417.914
+MUL_MAT_ID K=2816 rows=1408 n=1 median_us=79.677
+MUL_MAT_ID K=704 rows=2816 n=1 median_us=46.816
+MUL_MAT K=2816 rows=65536 n=2 median_us=483.584
+MUL_MAT_ID K=2816 rows=1408 n=2 median_us=153.398
+MUL_MAT_ID K=704 rows=2816 n=2 median_us=86.942
