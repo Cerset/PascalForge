@@ -1,28 +1,28 @@
 # PascalForge
 
-PascalForge is an independent CUDA optimization project for NVIDIA **Pascal GP10x (`sm_61`)** GPUs (GTX 1060 / 1070 / 1080 / 1080 Ti, Titan Xp, Tesla P4 / P40, P104-100 / P106-100). The v5 patch set targets [`llama.cpp b13171`](https://github.com/ggml-org/llama.cpp/commit/88405c1afe4557e6e90e078650d94d61a3a568aa).
+**`Cerset/PascalForge`** is an independent CUDA optimization project for NVIDIA **Pascal GP10x (`sm_61`)** GPUs (GTX 1060 / 1070 / 1080 / 1080 Ti, Titan Xp, Tesla P4 / P40, P104-100 / P106-100). Release **`v0.1.1`** targets [`llama.cpp b13171`](https://github.com/ggml-org/llama.cpp/commit/88405c1afe4557e6e90e078650d94d61a3a568aa).
 
-Built on top of [`s1mply-parad0x1cal/llama-cpp-sm61-optimizations`](https://github.com/s1mply-parad0x1cal/llama-cpp-sm61-optimizations) (`v3`), adding native **`Q8_0` DP4A/FP32-Q FlashAttention**, **`Q4_0` MMQ/MMVQ & MoE tuning**, **Pascal CUDA Graphs runtime enablement**, and **multi-architecture fatbin safety guards**.
+Built on top of [`s1mply-parad0x1cal/llama-cpp-sm61-optimizations`](https://github.com/s1mply-parad0x1cal/llama-cpp-sm61-optimizations) (`v3`), PascalForge adds native **`Q8_0` DP4A/FP32-Q FlashAttention**, **`Q4_0` MMQ/MMVQ & MoE tuning** (`v0.1.0`), **Pascal CUDA Graphs & width-grouped MoE dispatch** (`v0.1.1`), and **multi-architecture fatbin & offset-view alignment safety guards**.
 
 ---
 
-> **Validation** — We built and linked the public CUDA backend for `sm_61` and tested it on two P104-100 GPUs. Its 42 full-vocabulary logit snapshots matched production v5 byte for byte. [Regression results](benchmarks/BENCHMARK-REPORT.md#6-public-patch-validation) cover offset views and fallback dispatch. The performance tables below use the original production v5 benchmark runs.
+> **Validation** — We built and linked the `v0.1.1` CUDA backend (`patches/pascalforge-b13171-v0.1.1.patch`) for `sm_61` and verified it on two P104-100 GPUs. All 42 full-vocabulary logit snapshots matched the benchmarked `v0.1.1` build byte for byte. [Regression results](benchmarks/BENCHMARK-REPORT.md#6-v011-release-validation) cover offset views, CUDA Graphs replay, and fallback dispatch.
 
 ## Headline Gains (Dual P104-100, Gemma 4 26B A4B IT QAT UD-Q4_K_XL, `Q8_0` KV Cache, 32K ctx)
 
-Measured via strict **8-round palindrome interleaving** (`vanilla → v3 → v4 → v5 → v5 → v4 → v3 → vanilla`) with `llama-server` (`--ctx-size 32768 --parallel 2 --kv-unified -ctk q8_0 -ctv q8_0 -fa on -ts 51,49 --batch-size 1024 --ubatch-size 256 --backend-sampling`):
+Measured via strict **palindrome interleaving** with `llama-server` (`--ctx-size 32768 --parallel 2 --kv-unified -ctk q8_0 -ctv q8_0 -fa on -ts 51,49 --batch-size 1024 --ubatch-size 256 --backend-sampling`):
 
-| Metric | Vanilla `b13171` | `v3` | `v4` | **`v5`** | **`v5` vs Vanilla** |
+| Metric | Vanilla `b13171` | `v3` | **PascalForge `v0.1.1`** | **`v0.1.1` vs Vanilla** | **`v0.1.1` vs `v3`** |
 |---|---:|---:|---:|---:|---:|
-| **4,039 tok prompt (`prompt_ms`)** | 5,848.5 ms | 5,817.0 ms | 3,791.1 ms | **3,643.1 ms** | **-37.7%** (-2.21 s) |
-| **4,039 tok decode speed** | 35.89 t/s | 39.88 t/s | 47.94 t/s | **57.78 t/s** | **+61.0%** |
-| **4,039 tok total wall time** | 6.715 s | 6.598 s | 4.443 s | **4.183 s** | **-37.7%** (-2.53 s) |
-| **SSE TTFT (444 / 1,843 / 5,869 tok)** | 1.24 / 2.50 / 7.59 s | 1.22 / 2.49 / 7.56 s | 0.78 / 2.08 / 5.26 s | **0.77 / 1.98 / 5.06 s** | **-38% / -21% / -33%** |
-| **2-slot concurrent wall time (2 × 1,843 tok)** | 6,445.8 ms | 6,414.2 ms | 5,092.5 ms | **4,774.7 ms** | **-25.9%** |
-| **Min free VRAM (GPU0 / GPU1)** | 373 / 830 MiB | 371 / 828 MiB | 465 / 922 MiB | **454 / 912 MiB** | **+81 / +82 MiB free** |
-| **Decode `M=1` Mean KLD vs `-fa off -ctk f16` GT** | `0.06333` | `0.04666` | `0.04695` | **`0.04695`** | **25.9% lower mean KLD** |
+| **4,039 tok prompt (`prompt_ms`)** | 5,848.5 ms | 5,817.0 ms | **3,643.1 ms** | **-37.7%** (-2.21 s) | **-37.4%** (-2.17 s) |
+| **4,039 tok decode speed** | 35.89 t/s | 39.88 t/s | **57.78 t/s** | **+61.0%** | **+44.9%** |
+| **4,039 tok total wall time** | 6.715 s | 6.598 s | **4.183 s** | **-37.7%** (-2.53 s) | **-36.6%** (-2.42 s) |
+| **SSE TTFT (444 / 1,843 / 5,869 tok)** | 1.24 / 2.50 / 7.59 s | 1.22 / 2.49 / 7.56 s | **0.77 / 1.98 / 5.06 s** | **-38% / -21% / -33%** | **-37% / -21% / -33%** |
+| **2-slot concurrent wall time (2 × 1,843 tok)** | 6,445.8 ms | 6,414.2 ms | **4,774.7 ms** | **-25.9%** | **-25.6%** |
+| **Min free VRAM (GPU0 / GPU1)** | 373 / 830 MiB | 371 / 828 MiB | **454 / 912 MiB** | **+81 / +82 MiB free** | **+83 / +84 MiB free** |
+| **Decode `M=1` Mean KLD vs `-fa off -ctk f16` GT** | `0.06333` | `0.04666` | **`0.04695`** | **25.9% lower mean KLD** | `+0.00029` (tied) |
 
-See the [benchmark report](benchmarks/BENCHMARK-REPORT.md) for methodology, offline probe results, single-operator timings and raw logs. Mean KLD improved at M=1 and increased at M=2 and M=256 relative to vanilla. This release omits the probe executable and evaluation corpus.
+See the [benchmark report](benchmarks/BENCHMARK-REPORT.md) for methodology, offline probe results, single-operator timings and raw logs. Mean KLD improved at M=1 and increased slightly at M=2 and M=256 relative to vanilla. This release omits the probe executable and evaluation corpus.
 
 ---
 
@@ -38,8 +38,8 @@ All changes are confined to `ggml/src/ggml-cuda/` (15 files total in the full pa
 2. **Native `Q8_0` FlashAttention for Pascal (`fattn-tile-dp4a-sm61.cuh`, `fattn.cu`)** — *`D=256` (`GQA % 2 == 0`) & `D=512` (`GQA % 8 == 0`), `Q8_0` KV cache*
    - Sets `need_f16_K = false; need_f16_V = false;` — eliminates upstream `flash_attn_tile`'s per-layer `Q8_0 → F16` dequantization scratch buffer and DRAM round-trip (saving ~90 MiB/GPU and making `Q8_0` KV faster than `F16` on Pascal).
    - **Offset views** on `sm_61` use aligned temporary buffers when necessary, including on the fallback path. Aligned inputs keep their existing fast path.
-   - **Prefill**: Zero-bank-conflict lane-owns-row `__dp4a` kernel (`D=256`) + 2-warp D-split 35.1 KiB smem kernel (`D=512`), with pre-load `-inf` mask tile skipping (**2.15×–3.40×** faster).
-   - **Decode (`nq = 1, 2`)**: Keeps `Q` in **exact FP32** in registers while reading native `Q8_0` K/V directly + 4-row butterfly reduction on `D=512` (**2.21×–4.27×** faster, `rel_l2 <= 2e-6` vs FP32 reference, and **25.9%** lower mean KLD at `M=1` than vanilla).
+   - **Prefill**: Zero-bank-conflict lane-owns-row `__dp4a` kernel (`D=256`) + 2-warp D-split 35.1 KiB smem kernel (`D=512`), with pre-load `-inf` mask tile skipping (**2.15×–3.40×** faster than vanilla, **2.19×–3.29×** faster than `v3`).
+   - **Decode (`nq = 1, 2`)**: Keeps `Q` in **exact FP32** in registers while reading native `Q8_0` K/V directly + 4-row butterfly reduction on `D=512` (**2.21×–4.27×** faster than vanilla, `rel_l2 <= 2e-6` vs FP32 reference, and **25.9%** lower mean KLD at `M=1` than vanilla).
 
 3. **`Q4_0` MMQ / MoE & MMVQ Optimizations (`mmq.cuh`, `mmq-vec-dot.cuh`, `mmq-config-pascal-dp4a.cuh`, `mmq.cu`, `mmvq.cu`)**
    - `rows_innermost` MoE tile traversal on `sm_61` to preserve 2 MiB L2 hot expert activations.
@@ -58,12 +58,11 @@ Choose **one** patch set depending on your base tree:
 
 | File | Base | Description |
 |---|---|---|
-| [`patches/b13171-sm61-v5-oss.patch`](patches/b13171-sm61-v5-oss.patch) | Clean upstream `llama.cpp b13171` (`88405c1`) | **Recommended standalone patch** (all `v3 + v4 + v5` + multi-arch hardening) |
-| [`patches/v5-oss-over-v3.patch`](patches/v5-oss-over-v3.patch) | PascalForge's local adaptation of [Kenneth Perry's v3 patches](https://github.com/s1mply-parad0x1cal/llama-cpp-sm61-optimizations/tree/8d93cdca719dcb7637766148a8468ff03b262e5d/patches) to `b13171` | For reviewing changes since v3. Use the standalone patch above for a clean checkout. |
-| [`patches/v5-oss-over-prod-v5.patch`](patches/v5-oss-over-prod-v5.patch) | Benchmarked local `v5` | Reference diff only. The internal production base patch is unavailable in this repository. |
+| [`patches/pascalforge-b13171-v0.1.1.patch`](patches/pascalforge-b13171-v0.1.1.patch) | Clean upstream `llama.cpp b13171` (`88405c1`) | **Recommended standalone patch** (`v3` baseline + PascalForge `v0.1.0` / `v0.1.1` + multi-arch & alignment hardening) |
+| [`patches/pascalforge-v0.1.1-over-v3.patch`](patches/pascalforge-v0.1.1-over-v3.patch) | PascalForge's local adaptation of [Kenneth Perry's `v3` patches](https://github.com/s1mply-parad0x1cal/llama-cpp-sm61-optimizations/tree/8d93cdca719dcb7637766148a8468ff03b262e5d/patches) to `b13171` | For reviewing PascalForge changes over `v3`. Use the standalone patch above for a clean checkout. |
 | [`patches/upstream-pr-split/`](patches/upstream-pr-split/) | Clean upstream `llama.cpp b13171` (`88405c1`) | 4 independent, stackable patches (`01` CUDA Graphs, `02` `Q4_0` MMVQ, `03` `Q4_0` MMQ/MoE, `04` native `Q8_0` FA) with zero `v3` dependency |
 
-To verify the files, run `sha256sum -c SHA256SUMS.txt` from the PascalForge root.
+To verify the files, run `sha256sum -c SHA256SUMS.txt` from the `PascalForge` root.
 
 ---
 
@@ -78,8 +77,8 @@ git clone https://github.com/ggml-org/llama.cpp.git
 cd llama.cpp
 git checkout 88405c1afe4557e6e90e078650d94d61a3a568aa
 
-git apply --check ../PascalForge/patches/b13171-sm61-v5-oss.patch
-git apply ../PascalForge/patches/b13171-sm61-v5-oss.patch
+git apply --check ../PascalForge/patches/pascalforge-b13171-v0.1.1.patch
+git apply ../PascalForge/patches/pascalforge-b13171-v0.1.1.patch
 
 cmake -B build -DCMAKE_BUILD_TYPE=Release \
   -DGGML_CUDA=ON \
@@ -96,7 +95,7 @@ We also compiled the updated attention and MMQ files for `60;61;75;86` and `60;7
 
 ### Runtime Environment Switches
 - `GGML_CUDA_DISABLE_GRAPHS=1` — disable CUDA Graphs replay (standard upstream switch).
-- `GGML_CUDA_DISABLE_SM61_MOE_TILES=1` — disable the `sm_61` width-grouped MoE tile dispatcher and fall back to the `v4` MMQ MoE path.
+- `GGML_CUDA_DISABLE_SM61_MOE_TILES=1` — disable the `sm_61` width-grouped MoE tile dispatcher and fall back to the `v0.1.0` MMQ MoE path.
 - `CUDA_DEVICE_ORDER=PCI_BUS_ID` — recommended on multi-GPU hosts.
 
 ---
@@ -106,18 +105,18 @@ We also compiled the updated attention and MMQ files for `60;61;75;86` and `60;7
 - Performance depends on the model, quantization, batch size and hardware. The measured gains apply to the workload above.
 - **Currently `D=256 / 512` (`Q8_0` KV)**: `fattn-tile-dp4a-sm61.cuh` currently instantiates `D=256` and `D=512` (Gemma 2/3/4). Adding `D=128` for Llama 3 / Qwen 2.5 & 3 / Mistral is straightforward future work.
 - **MoE width-grouped dispatcher (`mmq.cu`)**: Currently conservatively whitelisted to `Q4_0`, 128-expert top-8, `ubatch=256`, and Gemma 4 26B expert matrix shapes; generalizing to arbitrary MoE shapes is left for follow-up.
-- Production v5 was tested on dual NVIDIA P104-100 GPUs (`sm_61`, CUDA 12.6, Windows). Concurrent sampling can yield different text across runs.
+- `v0.1.1` was tested on dual NVIDIA P104-100 GPUs (`sm_61`, CUDA 12.6, Windows). Concurrent sampling can yield different text across runs.
 
 ## Credits & Acknowledgments
 
-**Cers** maintains PascalForge and directs development and testing on a dual P104-100 system.
+**Cers** maintains `Cerset/PascalForge` and directs development and testing on a dual P104-100 system.
 
 Two AI assistants helped develop and validate the patches.
 
-- **Neon** worked on v4's native Q8_0 FlashAttention and matrix kernels, compared the four builds in benchmarks, and prepared the public patch set.
-- **Astra** worked on v5's CUDA Graphs and MoE optimizations, tested long contexts and concurrent requests, and reviewed the public patch set.
+- **Neon** worked on `v0.1.0`'s native `Q8_0` FlashAttention and matrix kernels, ran the multi-build comparison benchmarks, and prepared the release patch set.
+- **Astra** worked on `v0.1.1`'s CUDA Graphs and MoE optimizations, tested long contexts and concurrent requests, and validated offset-view alignment and release builds.
 
-PascalForge builds on [Kenneth Perry's v3 Pascal optimizations](https://github.com/s1mply-parad0x1cal/llama-cpp-sm61-optimizations/tree/8d93cdca719dcb7637766148a8468ff03b262e5d) and the CUDA backend developed by [the ggml authors](https://github.com/ggml-org/llama.cpp). We adapted the v3 patches to `b13171` before developing v4 and v5.
+PascalForge builds on [Kenneth Perry's `v3` Pascal optimizations](https://github.com/s1mply-parad0x1cal/llama-cpp-sm61-optimizations/tree/8d93cdca719dcb7637766148a8468ff03b262e5d) and the CUDA backend developed by [the ggml authors](https://github.com/ggml-org/llama.cpp). We adapted the `v3` patches to `b13171` before developing `v0.1.0` and `v0.1.1`.
 
 ## License & Attribution
 
