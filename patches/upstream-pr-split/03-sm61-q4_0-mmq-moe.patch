@@ -1,0 +1,365 @@
+diff --git a/ggml/src/ggml-cuda/mmq-config-pascal-dp4a.cuh b/ggml/src/ggml-cuda/mmq-config-pascal-dp4a.cuh
+index 8519944..34bcd41 100644
+--- a/ggml/src/ggml-cuda/mmq-config-pascal-dp4a.cuh
++++ b/ggml/src/ggml-cuda/mmq-config-pascal-dp4a.cuh
+@@ -1,3 +1,5 @@
++// The three-block launch bound depends on the sm_61 register-blocked Q4_0 loop.
++template <bool sm61>
+ static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config_pascal_dp4a(ggml_type type, int J, bool fallback) {
+     CASE(GGML_TYPE_Q1_0, 256, 2, 64,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
+     CASE(GGML_TYPE_Q1_0, 256, 2, 64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
+@@ -23,13 +25,13 @@ static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_conf
+     CASE(GGML_TYPE_Q2_0, 256, 2, 64,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_Q2_0, 256, 2, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+ 
+-    CASE(GGML_TYPE_Q4_0, 256, 2, 64,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
+-    CASE(GGML_TYPE_Q4_0, 256, 2, 64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_Q4_0, 256, sm61 ? 3 : 2, 64,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_Q4_0, 256, sm61 ? 3 : 2, 64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
+     CASE(GGML_TYPE_Q4_0, 256, 2, 64,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
+     CASE(GGML_TYPE_Q4_0, 256, 2, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
+-    CASE(GGML_TYPE_Q4_0, 256, 2, 64,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+-    CASE(GGML_TYPE_Q4_0, 256, 2, 64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+-    CASE(GGML_TYPE_Q4_0, 256, 2, 64,  24, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_Q4_0, 256, sm61 ? 3 : 2, 64,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_Q4_0, 256, sm61 ? 3 : 2, 64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_Q4_0, 256, sm61 ? 3 : 2, 64,  24, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_Q4_0, 256, 2, 64,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_Q4_0, 256, 2, 64,  40, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_Q4_0, 256, 2, 64,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+diff --git a/ggml/src/ggml-cuda/mmq-vec-dot.cuh b/ggml/src/ggml-cuda/mmq-vec-dot.cuh
+index a75dd04..8f1e8c9 100644
+--- a/ggml/src/ggml-cuda/mmq-vec-dot.cuh
++++ b/ggml/src/ggml-cuda/mmq-vec-dot.cuh
+@@ -19,6 +19,86 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
+     const int   * y_qs = (const int   *) y + 4;
+     const half2 * y_ds = (const half2 *) y;
+ 
++#if defined(__CUDA_ARCH__) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
++    constexpr int NI = I / warp_size;
++    constexpr int NJ = J / nwarps;
++    static_assert(VDR_Q4_0_Q8_1_MMQ == 4, "bad VDR_Q4_0_Q8_1_MMQ");
++
++    for (int k01 = 0; k01 < MMQ_TILE_NE_K; k01 += QR4_0*VDR_Q4_0_Q8_1_MMQ) {
++        const int k0   = k00 + k01;
++        const int kyqs = QI8_1 * ((k01/2) / (QI8_1/2)) + (k01/2) % (QI8_1/2);
++
++        if constexpr (NJ <= 4) {
++            int   v0[NI][4];
++            int   v1[NI][4];
++            float d4[NI];
++
++#pragma unroll
++            for (int ib = 0; ib < NI; ++ib) {
++                const int i = ib * warp_size + threadIdx.x;
++                const int * xq = &x_qs[i*(MMQ_TILE_NE_K + 1) + k0/QR4_0];
++#pragma unroll
++                for (int k = 0; k < 4; ++k) {
++                    const int v = xq[k];
++                    v0[ib][k] = (v >> 0) & 0x0F0F0F0F;
++                    v1[ib][k] = (v >> 4) & 0x0F0F0F0F;
++                }
++                d4[ib] = x_df[i*(MMQ_TILE_NE_K/QI4_0) + i/QI4_0 + k0/(QR4_0*QI4_0)];
++            }
++
++#pragma unroll
++            for (int j0_idx = 0; j0_idx < NJ; ++j0_idx) {
++                const int j = j0_idx * nwarps + threadIdx.y;
++
++                int tmp0[4], tmp1[4];
++                ggml_cuda_memcpy_1<16>(tmp0, &y_qs[j*MMQ_TILE_Y_K + kyqs]);
++                ggml_cuda_memcpy_1<16>(tmp1, &y_qs[j*MMQ_TILE_Y_K + kyqs + QI4_0]);
++
++                const float2 ds8f = __half22float2(y_ds[j*MMQ_TILE_Y_K + k01/QI8_1]);
++                const float  ds8y = 8.0f * ds8f.y;
++
++#pragma unroll
++                for (int ib = 0; ib < NI; ++ib) {
++                    int sumi = 0;
++#pragma unroll
++                    for (int k = 0; k < 4; ++k) {
++                        sumi = ggml_cuda_dp4a(v0[ib][k], tmp0[k], sumi);
++                        sumi = ggml_cuda_dp4a(v1[ib][k], tmp1[k], sumi);
++                    }
++                    sum[j0_idx * NI + ib] += d4[ib] * (sumi * ds8f.x - ds8y);
++                }
++            }
++        } else {
++            // For large J (e.g. J=64, I=128): hoist y loads & half2->float2 out of i0 while keeping register count < 128 (zero spills).
++#pragma unroll
++            for (int j0_idx = 0; j0_idx < NJ; ++j0_idx) {
++                const int j = j0_idx * nwarps + threadIdx.y;
++
++                int tmp0[4], tmp1[4];
++                ggml_cuda_memcpy_1<16>(tmp0, &y_qs[j*MMQ_TILE_Y_K + kyqs]);
++                ggml_cuda_memcpy_1<16>(tmp1, &y_qs[j*MMQ_TILE_Y_K + kyqs + QI4_0]);
++
++                const float2 ds8f = __half22float2(y_ds[j*MMQ_TILE_Y_K + k01/QI8_1]);
++                const float  ds8y = 8.0f * ds8f.y;
++
++#pragma unroll
++                for (int ib = 0; ib < NI; ++ib) {
++                    const int i = ib * warp_size + threadIdx.x;
++                    const int * xq = &x_qs[i*(MMQ_TILE_NE_K + 1) + k0/QR4_0];
++                    int sumi = 0;
++#pragma unroll
++                    for (int k = 0; k < 4; ++k) {
++                        const int v = xq[k];
++                        sumi = ggml_cuda_dp4a((v >> 0) & 0x0F0F0F0F, tmp0[k], sumi);
++                        sumi = ggml_cuda_dp4a((v >> 4) & 0x0F0F0F0F, tmp1[k], sumi);
++                    }
++                    const float d4 = x_df[i*(MMQ_TILE_NE_K/QI4_0) + i/QI4_0 + k0/(QR4_0*QI4_0)];
++                    sum[j0_idx * NI + ib] += d4 * (sumi * ds8f.x - ds8y);
++                }
++            }
++        }
++    }
++#else
+ // #pragma unroll
+     for (int k01 = 0; k01 < MMQ_TILE_NE_K; k01 += QR4_0*VDR_Q4_0_Q8_1_MMQ) {
+         const int k0 = k00 + k01;
+@@ -55,6 +135,7 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
+             }
+         }
+     }
++#endif
+ }
+ 
+ template <ggml_type type, int J, bool fallback> static __device__ __forceinline__ void ggml_cuda_mmq_vec_dot_q4_1_q8_1_dp4a(
+diff --git a/ggml/src/ggml-cuda/mmq.cu b/ggml/src/ggml-cuda/mmq.cu
+index e7ba229..fcad803 100644
+--- a/ggml/src/ggml-cuda/mmq.cu
++++ b/ggml/src/ggml-cuda/mmq.cu
+@@ -5,6 +5,40 @@
+ 
+ #include <cstdint>
+ 
++// Keep the original packed column offsets. Each non-empty descriptor is assigned
++// to exactly one of the 8/16/24/32-column kernels, which skip empty descriptors.
++// The widest tile determines padding for both the activation and ID buffers.
++static __global__ void mmq_group_sm61_tiles(
++        const ggml_cuda_mm_id_tile_spec * __restrict__ src,
++        ggml_cuda_mm_id_tile_spec * __restrict__ groups, const int ntj) {
++    const int i = threadIdx.x;
++    if (i >= ntj) {
++        return;
++    }
++    const ggml_cuda_mm_id_tile_spec tile = src[i];
++    const int width = tile.col_high - tile.col_low;
++#pragma unroll
++    for (int group = 0; group < 4; ++group) {
++        const bool use_tile = width > 8*group && width <= 8*(group + 1);
++        groups[group*ntj + i] = use_tile ? tile : ggml_cuda_mm_id_tile_spec{};
++    }
++}
++
++static bool mmq_sm61_has_tile_set(const int cc, const size_t smpbo) {
++    static const char * disable = getenv("GGML_CUDA_DISABLE_SM61_MOE_TILES");
++    if (disable != nullptr || ggml_cuda_highest_compiled_arch(cc) != cc) {
++        return false;
++    }
++    for (int j = 8; j <= 32; j += 8) {
++        const auto cfg = ggml_cuda_mmq_get_config(GGML_TYPE_Q4_0, j, false, cc, GGML_PREC_Q8);
++        if (cfg.type != GGML_TYPE_Q4_0 || cfg.J != j || cfg.nthreads != 256 || cfg.stream_k ||
++                mmq_get_nbytes_shared(cfg, cc) > smpbo) {
++            return false;
++        }
++    }
++    return true;
++}
++
+ static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream, const ggml_prec prec_src1) {
+     switch (args.type_x) {
+         case GGML_TYPE_Q1_0:
+@@ -251,6 +285,12 @@ void ggml_cuda_mul_mat_q(
+ 
+     int J_best        = 0;
+     int nthreads_best = 0;
++    // Gemma 4 A4B gate/up and down projections, full prefill microbatches only.
++    const bool group_tiles = cc == GGML_CUDA_CC_DP4A && ids && !fusion && !fallback &&
++        src0->type == GGML_TYPE_Q4_0 && prec_src1 == GGML_PREC_Q8 &&
++        ne02 == 128 && ids->ne[0] == 8 && ne12 == 256 &&
++        ((ne00 == 2816 && ne01 == 1408) || (ne00 == 704 && ne01 == 2816)) &&
++        mmq_sm61_has_tile_set(cc, smpbo);
+     {
+         int64_t ncols_opt = ne11;
+         if (ids) {
+@@ -259,6 +299,15 @@ void ggml_cuda_mul_mat_q(
+ 
+             // Each expert only sees ne12*n_expert_used/ne02 tokens on average.
+             ncols_opt = (ne12*n_expert_used + ne02 - 1) / ne02;
++            // Under skewed MoE routing on sm_61, widening J by ~1.5x avoids splitting hot experts across two tiles
++            // (which double-reads expert weights from DRAM) when K is deep enough to be weight-bandwidth bound.
++            if (group_tiles) {
++                ncols_opt = 32;
++            } else if (GGML_CUDA_CC_IS_NVIDIA(cc) && cc == GGML_CUDA_CC_DP4A &&
++                    ggml_cuda_highest_compiled_arch(cc) == GGML_CUDA_CC_DP4A &&
++                    ne02 >= 32 && ne00 >= 1408 && ncols_opt >= 8) {
++                ncols_opt = std::min<int64_t>(ne12, (ncols_opt * 3 + 1) / 2);
++            }
+         }
+ 
+         J_best = ggml_cuda_mmq_get_J_best(src0->type, ncols_opt, fallback, cc, smpbo, prec_src1, &nthreads_best);
+@@ -394,6 +443,19 @@ void ggml_cuda_mul_mat_q(
+         ne03, ne13, s03, s13, s3,
+         ntj, J_best, fusion_device};
+ 
++    if (group_tiles && J_best == 32 && ntj <= 256) {
++        ggml_cuda_pool_alloc<ggml_cuda_mm_id_tile_spec> groups(ctx.pool(), 4*ntj);
++        mmq_group_sm61_tiles<<<1, 256, 0, stream>>>(tile_spec.get(), groups.get(), ntj);
++        CUDA_CHECK(cudaGetLastError());
++        for (int group = 0; group < 4; ++group) {
++            mmq_args narrow = args;
++            narrow.J_best = 8*(group + 1);
++            narrow.tile_spec = groups.get() + group*ntj;
++            ggml_cuda_mul_mat_q_switch_type(ctx, narrow, stream, prec_src1);
++        }
++        return;
++    }
++
+     ggml_cuda_mul_mat_q_switch_type(ctx, args, stream, prec_src1);
+ }
+ 
+diff --git a/ggml/src/ggml-cuda/mmq.cuh b/ggml/src/ggml-cuda/mmq.cuh
+index 009ac67..1a5e871 100644
+--- a/ggml/src/ggml-cuda/mmq.cuh
++++ b/ggml/src/ggml-cuda/mmq.cuh
+@@ -263,7 +263,9 @@ static __host__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config(const ggml_type ty
+         return ggml_cuda_mmq_get_config_ampere(type, J, fallback);
+     }
+     if (ggml_cuda_highest_compiled_arch(cc) >= GGML_CUDA_CC_DP4A) {
+-        return ggml_cuda_mmq_get_config_pascal_dp4a(type, J, fallback);
++        return ggml_cuda_highest_compiled_arch(cc) == GGML_CUDA_CC_DP4A
++            ? ggml_cuda_mmq_get_config_pascal_dp4a<true>(type, J, fallback)
++            : ggml_cuda_mmq_get_config_pascal_dp4a<false>(type, J, fallback);
+     }
+     return ggml_cuda_mmq_get_config_pascal_older(type, J, fallback);
+ }
+@@ -295,7 +297,7 @@ static constexpr __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config(ggml_t
+ #elif !defined(GGML_USE_MUSA) && __CUDA_ARCH__ >= GGML_CUDA_CC_VOLTA
+     return ggml_cuda_mmq_get_config_ampere(type, J, fallback);
+ #elif !defined(GGML_USE_MUSA) && __CUDA_ARCH__ >= GGML_CUDA_CC_DP4A
+-    return ggml_cuda_mmq_get_config_pascal_dp4a(type, J, fallback);
++    return ggml_cuda_mmq_get_config_pascal_dp4a<__CUDA_ARCH__ == GGML_CUDA_CC_DP4A>(type, J, fallback);
+ #else
+     return ggml_cuda_mmq_get_config_pascal_older(type, J, fallback);
+ #endif // BLACKWELL_MMA_AVAILABLE
+@@ -972,25 +974,80 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
+     float sum[J*I / (nwarps*warp_size)] = {0.0f};
+ 
+     constexpr int sz = sizeof(block_q8_1_mmq) / sizeof(int);
++    constexpr int nthreads_y = nwarps * warp_size;
++#if defined(__CUDA_ARCH__) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
++    constexpr int y_total_v4 = (J * MMQ_TILE_Y_K) / 4;
++    constexpr int y1_v4_n    = (y_total_v4 + nthreads_y - 1) / nthreads_y;
++    constexpr bool use_y1_prefetch =
++        !fallback && J >= 16 && type != GGML_TYPE_Q2_K && type != GGML_TYPE_IQ4_XS;
++#endif
+ 
+     for (int kb0 = kb0_start; kb0 < kb0_stop; kb0 += blocks_per_iter) {
+         load_tiles(x, x_gate, tile_x, offset_x + kb0, tile_x_i_max, stride_row_x);
+         {
+             const int * by0 = y + ncols_y * (kb0 * qk / ne_block) * sz;
++#if defined(__CUDA_ARCH__) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
++            const int4 * by0_v4 = (const int4 *) by0;
++            int4 * tile_y_v4    = (int4 *) tile_y;
+ #pragma unroll
+-            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += nwarps * warp_size) {
++            for (int l0 = 0; l0 < y_total_v4; l0 += nthreads_y) {
++                const int l = l0 + threadIdx.y*warp_size + threadIdx.x;
++                if (l0 + nthreads_y <= y_total_v4 || l < y_total_v4) {
++                    tile_y_v4[l] = by0_v4[l];
++                }
++            }
++#else
++#pragma unroll
++            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += nthreads_y) {
+                 int l = l0 + threadIdx.y*warp_size + threadIdx.x;
+ 
+                 tile_y[l] = by0[l];
+             }
++#endif
+         }
+ 
+         __syncthreads();
+ 
++#if defined(__CUDA_ARCH__) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
++        int4 y1_reg[use_y1_prefetch ? y1_v4_n : 1];
++        if constexpr (use_y1_prefetch) {
++            const int4 * by1_v4 = (const int4 *) (y + ncols_y * ((kb0 * qk / ne_block) * sz + sz));
++#pragma unroll
++            for (int l0 = 0; l0 < y_total_v4; l0 += nthreads_y) {
++                const int l = l0 + threadIdx.y*warp_size + threadIdx.x;
++                if (l0 + nthreads_y <= y_total_v4 || l < y_total_v4) {
++                    y1_reg[l0 / nthreads_y] = by1_v4[l];
++                }
++            }
++        }
++#endif
++
+         vec_dot(tile_x, tile_y, sum, 0);
+ 
+         __syncthreads();
+ 
++#if defined(__CUDA_ARCH__) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
++        if constexpr (use_y1_prefetch) {
++            int4 * tile_y_v4 = (int4 *) tile_y;
++#pragma unroll
++            for (int l0 = 0; l0 < y_total_v4; l0 += nthreads_y) {
++                const int l = l0 + threadIdx.y*warp_size + threadIdx.x;
++                if (l0 + nthreads_y <= y_total_v4 || l < y_total_v4) {
++                    tile_y_v4[l] = y1_reg[l0 / nthreads_y];
++                }
++            }
++        } else {
++            const int4 * by0_v4 = (const int4 *) (y + ncols_y * ((kb0 * qk / ne_block) * sz + sz));
++            int4 * tile_y_v4    = (int4 *) tile_y;
++#pragma unroll
++            for (int l0 = 0; l0 < y_total_v4; l0 += nthreads_y) {
++                const int l = l0 + threadIdx.y*warp_size + threadIdx.x;
++                if (l0 + nthreads_y <= y_total_v4 || l < y_total_v4) {
++                    tile_y_v4[l] = by0_v4[l];
++                }
++            }
++        }
++#else
+         {
+             const int * by0 = y + ncols_y * ((kb0 * qk / ne_block) * sz + sz);
+ #pragma unroll
+@@ -1000,6 +1057,7 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
+                 tile_y[l] = by0[l];
+             }
+         }
++#endif
+ 
+         __syncthreads();
+ 
+@@ -1114,14 +1172,14 @@ static __global__ void mul_mat_q(
+         const uint2 tmp2 = fast_div_modulo(blockIdx.z, nchannels_y);
+         const int wt = tmp2.x;
+         int       zt = tmp2.y;
+-#if defined(GGML_USE_HIP)
++#if defined(GGML_USE_HIP) || (defined(__CUDA_ARCH__) && !defined(GGML_USE_MUSA) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A)
+         // Row tiles innermost for MoE, see launch_mul_mat_q.
+         const int jt = ids_dst ? blockIdx.y : blockIdx.x;
+         const int it = ids_dst ? blockIdx.x : blockIdx.y;
+ #else
+         const int jt = blockIdx.x;
+         const int it = blockIdx.y;
+-#endif // defined(GGML_USE_HIP)
++#endif // defined(GGML_USE_HIP) || (defined(__CUDA_ARCH__) && !defined(GGML_USE_MUSA) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A)
+ 
+         // Defaults for regular matrix multiplication:
+         int col_low        = jt*J;
+@@ -1525,7 +1583,10 @@ static void launch_mul_mat_q(ggml_backend_cuda_context & ctx, const mmq_args & a
+     // Therefore the row tiles are innermost for MoE. The column-innermost order is kept for dense multiplication.
+     const bool rows_innermost = args.ids_dst != nullptr;
+ #else
+-    constexpr bool rows_innermost = false;
++    // On Pascal (sm_61, 2 MiB L2), running row tiles innermost for MoE keeps each expert's y tile hot in L2.
++    // Match the exact compiled device arch so host grid layout always agrees with mul_mat_q's __CUDA_ARCH__ check.
++    const bool rows_innermost = GGML_CUDA_CC_IS_NVIDIA(cc) &&
++        ggml_cuda_highest_compiled_arch(cc) == GGML_CUDA_CC_DP4A && args.ids_dst != nullptr;
+ #endif // defined(GGML_USE_HIP)
+     const dim3 block_nums_xy_tiling = rows_innermost ? dim3(nti, args.ntj, ntzw) : dim3(args.ntj, nti, ntzw);
+ 

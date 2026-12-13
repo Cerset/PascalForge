@@ -1,0 +1,7 @@
+/AUDIT-CHECKLIST.md
+/build/
+.env
+*.key
+*.pem
+*.dll
+*.exe

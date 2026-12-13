@@ -1,0 +1,200 @@
+
+==================== SERVER ROUND: vanilla_r1 ====================
+Loaded ggml-cuda.dll: <TEMP>/bench-srv-92ad2a6a\srv_vanilla\ggml-cuda.dll
+--- http_bench.py 18093 ---
+95 0 {"wall_s": 2.4103, "prompt_n": 1164, "prompt_ms": 1694.394, "decode_n": 32, "decode_tps": 43.45899993831625, "message_sha256": "827b84faa36b399c8f8e281fcdaab2acd0797590191823e0c016813df8cf1477"}
+95 1 {"wall_s": 2.7292, "prompt_n": 1164, "prompt_ms": 1927.605, "decode_n": 32, "decode_tps": 38.798158213882985, "message_sha256": "877392cc719de15dc42cb9e110330eb4764e46502d86a0e075fd2e279efbbb20"}
+95 2 {"wall_s": 2.8306, "prompt_n": 1164, "prompt_ms": 2029.513, "decode_n": 32, "decode_tps": 38.81452915471972, "message_sha256": "691314aefcc35a7d2118151f8eab39400614635083f1da8660c5c998d5e5785c"}
+95 3 {"wall_s": 2.7968, "prompt_n": 1164, "prompt_ms": 1997.339, "decode_n": 32, "decode_tps": 38.89415144880714, "message_sha256": "7468c9a919b4f21e486e145b47a56b5e8d29c474d8b7789cd64c1ef33e261040"}
+95 4 {"wall_s": 2.8323, "prompt_n": 1164, "prompt_ms": 2033.243, "decode_n": 32, "decode_tps": 38.906208426833736, "message_sha256": "7b937bfae29654485f7914c2638bee47f134173ee8f321e331d612963cd26607"}
+median 95 {'wall_s': 2.7968, 'prompt_ms': 1997.339, 'decode_tps': 38.89415144880714}
+320 0 {"wall_s": 5.986, "prompt_n": 4039, "prompt_ms": 5150.438, "decode_n": 32, "decode_tps": 37.23875809942989, "message_sha256": "c23adb12d2f4fe50da6d5b74e3dd2ad7341337cf21d4688060bcbe7b393fe84e"}
+320 1 {"wall_s": 6.7117, "prompt_n": 4039, "prompt_ms": 5844.286, "decode_n": 32, "decode_tps": 35.872280794328006, "message_sha256": "2e67e85f17c8c461ec6e933ef7b337c1a5a91ed821156e1404f7982d325d0778"}
+320 2 {"wall_s": 7.1963, "prompt_n": 4039, "prompt_ms": 6328.227, "decode_n": 32, "decode_tps": 35.84424173819134, "message_sha256": "7f66dfcbb41dc74a54968c8ae7def66254e6614debbaa5727f702bbbe39d416f"}
+320 3 {"wall_s": 6.7119, "prompt_n": 4039, "prompt_ms": 5843.798, "decode_n": 32, "decode_tps": 35.844324629329215, "message_sha256": "6854589bfdaf27f5d09ea97ede381a9de2d93df3539caf3521ff26ce648e88e7"}
+320 4 {"wall_s": 7.2173, "prompt_n": 4039, "prompt_ms": 6349.566, "decode_n": 32, "decode_tps": 35.85572581242135, "message_sha256": "dbe96843d896c57e4ed87a4bc18d73114c447515a62d7b0a754c4b810b89dee3"}
+median 320 {'wall_s': 6.7119, 'prompt_ms': 5844.286, 'decode_tps': 35.85572581242135}
+--- 1. STREAMING TTFT (cache_prompt=False) ---
+  stream ~512tok: prompt_n=444 ttft_ms=1238.7 prompt_ms=1233.8 decode_tps=36.98 wall_ms=1536.3
+  stream ~2048tok: prompt_n=1843 ttft_ms=2501.4 prompt_ms=2498.7 decode_tps=38.77 wall_ms=3223.8
+  stream ~6144tok: prompt_n=5869 ttft_ms=7589.3 prompt_ms=7585.5 decode_tps=35.95 wall_ms=8451.9
+--- 2. PREFIX CACHE REUSE (cache_prompt=True) ---
+  prefix turn1: cache_n=1 prompt_n=1548 ttft_ms=3258.7 prompt_ms=3256.0 decode_tps=35.68
+  prefix turn2: cache_n=1523 prompt_n=26 ttft_ms=524.5 prompt_ms=502.6 decode_tps=35.68
+  prefix turn3: cache_n=1523 prompt_n=26 ttft_ms=510.2 prompt_ms=490.2 decode_tps=35.73
+--- 3. 2-SLOT CONCURRENCY (2x ~2048tok -> 64tok) ---
+  slot0: prompt_n=1843 ttft_ms=4541.4 prompt_ms=4538.3 decode_n=29 decode_tps=15.6 wall_ms=6336.4
+  slot1: prompt_n=1843 ttft_ms=5467.1 prompt_ms=5437.6 decode_n=30 decode_tps=30.3 wall_ms=6424.3
+  2-slot combined wall_ms=6445.8 total_decode_tokens=59
+--- 4. IMAGE / MMPROJ TEST ---
+  vision OK (3867 ms): prompt_n=115 reply=上半部分是红色，下半部分是蓝色。
+--- 5. TOOL CALLING TEST ---
+  tool_calling OK (596 ms): n_calls=1 calls=[{"type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"上海\"}"}, "id": "FJyiFNPdqMBOhJCzinKc
+VRAM [vanilla_r1]: GPU0 max_used=7739 MiB / min_free=373 MiB / max_temp=53 C | GPU1 max_used=7282 MiB / min_free=830 MiB / max_temp=56 C
+
+==================== SERVER ROUND: v3_r1 ====================
+Loaded ggml-cuda.dll: <TEMP>/bench-srv-92ad2a6a\srv_v3\ggml-cuda.dll
+--- http_bench.py 18093 ---
+95 0 {"wall_s": 2.3586, "prompt_n": 1164, "prompt_ms": 1681.442, "decode_n": 32, "decode_tps": 45.96310497083567, "message_sha256": "691314aefcc35a7d2118151f8eab39400614635083f1da8660c5c998d5e5785c"}
+95 1 {"wall_s": 2.612, "prompt_n": 1164, "prompt_ms": 1900.649, "decode_n": 32, "decode_tps": 43.73367041177367, "message_sha256": "4d29e69da2633e6faa2a040277557494a78e0d2c6ec9abb5428ddb6340034c56"}
+95 2 {"wall_s": 2.7327, "prompt_n": 1164, "prompt_ms": 2019.431, "decode_n": 32, "decode_tps": 43.623509412827566, "message_sha256": "691314aefcc35a7d2118151f8eab39400614635083f1da8660c5c998d5e5785c"}
+95 3 {"wall_s": 2.7022, "prompt_n": 1164, "prompt_ms": 1989.535, "decode_n": 32, "decode_tps": 43.647094933839455, "message_sha256": "95cf500f29148cd59102f8fdc431b11ee9491ffbcfefabc87d26afae81a70cf7"}
+95 4 {"wall_s": 2.7358, "prompt_n": 1164, "prompt_ms": 2020.175, "decode_n": 32, "decode_tps": 43.467226412369364, "message_sha256": "b290b7108776e202fe204290a03f3a0256cbe8a0cd1c6b618e4acf1c50bcb5f1"}
+median 95 {'wall_s': 2.7022, 'prompt_ms': 1989.535, 'decode_tps': 43.647094933839455}
+320 0 {"wall_s": 5.88, "prompt_n": 4039, "prompt_ms": 5128.775, "decode_n": 32, "decode_tps": 41.4426867694891, "message_sha256": "c23adb12d2f4fe50da6d5b74e3dd2ad7341337cf21d4688060bcbe7b393fe84e"}
+320 1 {"wall_s": 6.5907, "prompt_n": 4039, "prompt_ms": 5809.986, "decode_n": 32, "decode_tps": 39.88076936436486, "message_sha256": "2e67e85f17c8c461ec6e933ef7b337c1a5a91ed821156e1404f7982d325d0778"}
+320 2 {"wall_s": 7.067, "prompt_n": 4039, "prompt_ms": 6284.34, "decode_n": 32, "decode_tps": 39.78020793499657, "message_sha256": "f718a62625c36840f37e54b3a3deac8381b1f62d09f5377a6cc407ce7cb09d0b"}
+320 3 {"wall_s": 6.5928, "prompt_n": 4039, "prompt_ms": 5809.884, "decode_n": 32, "decode_tps": 39.75837170229957, "message_sha256": "0a86cb8f45e845389f0ef51a91d0d1a768f74e0eb9aa1b8bbb41c27b8135d79f"}
+320 4 {"wall_s": 7.0704, "prompt_n": 4039, "prompt_ms": 6287.583, "decode_n": 32, "decode_tps": 39.7574538813535, "message_sha256": "4a0648605d6e9bbc01d263cb5bfab1f2a18b34fd862099aed218577ab60baa4e"}
+median 320 {'wall_s': 6.5928, 'prompt_ms': 5809.986, 'decode_tps': 39.78020793499657}
+--- 1. STREAMING TTFT (cache_prompt=False) ---
+  stream ~512tok: prompt_n=444 ttft_ms=1224.4 prompt_ms=1219.6 decode_tps=41.59 wall_ms=1489.0
+  stream ~2048tok: prompt_n=1843 ttft_ms=2489.8 prompt_ms=2487.0 decode_tps=43.34 wall_ms=3136.0
+  stream ~6144tok: prompt_n=5869 ttft_ms=7561.5 prompt_ms=7546.2 decode_tps=39.95 wall_ms=8337.8
+--- 2. PREFIX CACHE REUSE (cache_prompt=True) ---
+  prefix turn1: cache_n=1 prompt_n=1548 ttft_ms=3230.2 prompt_ms=3227.5 decode_tps=39.75
+  prefix turn2: cache_n=1523 prompt_n=26 ttft_ms=524.2 prompt_ms=499.3 decode_tps=39.78
+  prefix turn3: cache_n=1523 prompt_n=26 ttft_ms=486.7 prompt_ms=484.1 decode_tps=39.73
+--- 3. 2-SLOT CONCURRENCY (2x ~2048tok -> 64tok) ---
+  slot0: prompt_n=1843 ttft_ms=5481.4 prompt_ms=5434.4 decode_n=30 decode_tps=34.89 wall_ms=6312.6
+  slot1: prompt_n=1843 ttft_ms=4559.7 prompt_ms=4537.9 decode_n=35 decode_tps=18.55 wall_ms=6392.7
+  2-slot combined wall_ms=6414.2 total_decode_tokens=65
+--- 4. IMAGE / MMPROJ TEST ---
+  vision OK (3852 ms): prompt_n=115 reply=上半部分是红色，下半部分是蓝色。
+--- 5. TOOL CALLING TEST ---
+  tool_calling OK (624 ms): n_calls=1 calls=[{"type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"上海\"}"}, "id": "c2hbqxfMkI88yna2VdQ6
+VRAM [v3_r1]: GPU0 max_used=7741 MiB / min_free=371 MiB / max_temp=52 C | GPU1 max_used=7284 MiB / min_free=828 MiB / max_temp=56 C
+
+==================== SERVER ROUND: v4_r1 ====================
+Loaded ggml-cuda.dll: <TEMP>/bench-srv-92ad2a6a\srv_v4\ggml-cuda.dll
+--- http_bench.py 18093 ---
+95 0 {"wall_s": 2.1357, "prompt_n": 1164, "prompt_ms": 1508.909, "decode_n": 32, "decode_tps": 49.654977991632336, "message_sha256": "5e4c2862ff1f776e43000dc93c9a8a2b00e9e5c29d341dea672e0ff4605f5fb8"}
+95 1 {"wall_s": 2.1267, "prompt_n": 1164, "prompt_ms": 1497.875, "decode_n": 32, "decode_tps": 49.50123513565734, "message_sha256": "0ba5aa0c92c65c6c65687bf7c864c94041c42e922c4ff2a90f1a099a74d63a32"}
+95 2 {"wall_s": 2.1466, "prompt_n": 1164, "prompt_ms": 1512.75, "decode_n": 32, "decode_tps": 49.103076862154985, "message_sha256": "78612376bd7ebd8e1cf5d37a5a6a273b4b401b87a026dcfaf2703731d4566006"}
+95 3 {"wall_s": 2.148, "prompt_n": 1164, "prompt_ms": 1517.298, "decode_n": 32, "decode_tps": 49.34207908421101, "message_sha256": "0ececb6ce260b976e8fff9eb2fe7fafd3449c1ba19f748858549129f2bc8a558"}
+95 4 {"wall_s": 2.1447, "prompt_n": 1164, "prompt_ms": 1513.192, "decode_n": 32, "decode_tps": 49.28920200781949, "message_sha256": "f4eaff982e82990cfe1a429a2fa31825a82ab48b3aae696ea793fa9f500afe50"}
+median 95 {'wall_s': 2.1447, 'prompt_ms': 1512.75, 'decode_tps': 49.34207908421101}
+320 0 {"wall_s": 4.3953, "prompt_n": 4039, "prompt_ms": 3751.09, "decode_n": 32, "decode_tps": 48.3753678868703, "message_sha256": "1ed40513ee01bb9004a791dd17aae5987eec1d9e2a16379d8cd5bcc895eb6845"}
+320 1 {"wall_s": 4.4407, "prompt_n": 4039, "prompt_ms": 3787.591, "decode_n": 32, "decode_tps": 47.71256718237282, "message_sha256": "9fa9a12afe8447ff06e8c62476b6aeb5116f55b06884b042b44b0c4167065101"}
+320 2 {"wall_s": 4.5105, "prompt_n": 4039, "prompt_ms": 3859.464, "decode_n": 32, "decode_tps": 47.858856512972835, "message_sha256": "fe5a5b64b45260f67efea6a593bf9ba713cbb33d11ab905927ce28d511157ece"}
+320 3 {"wall_s": 4.4391, "prompt_n": 4039, "prompt_ms": 3787.909, "decode_n": 32, "decode_tps": 47.85095200240798, "message_sha256": "bb97161593f215e7929b29c01c593bcf4dda0560569aef5c56a163b91d8517dd"}
+320 4 {"wall_s": 4.5087, "prompt_n": 4039, "prompt_ms": 3858.753, "decode_n": 32, "decode_tps": 47.93685942438656, "message_sha256": "17d99f83c51e43e8f3913999aea352e255173d38cded36c6946eb4455e2b73b2"}
+median 320 {'wall_s': 4.4407, 'prompt_ms': 3787.909, 'decode_tps': 47.858856512972835}
+--- 1. STREAMING TTFT (cache_prompt=False) ---
+  stream ~512tok: prompt_n=444 ttft_ms=779.1 prompt_ms=774.3 decode_tps=50.54 wall_ms=996.8
+  stream ~2048tok: prompt_n=1843 ttft_ms=2082.0 prompt_ms=2063.7 decode_tps=49.33 wall_ms=2649.7
+  stream ~6144tok: prompt_n=5869 ttft_ms=5256.1 prompt_ms=5236.1 decode_tps=47.74 wall_ms=5821.9
+--- 2. PREFIX CACHE REUSE (cache_prompt=True) ---
+  prefix turn1: cache_n=1 prompt_n=1548 ttft_ms=2120.1 prompt_ms=2095.5 decode_tps=48.77
+  prefix turn2: cache_n=1523 prompt_n=26 ttft_ms=479.8 prompt_ms=461.1 decode_tps=48.81
+  prefix turn3: cache_n=1523 prompt_n=26 ttft_ms=449.2 prompt_ms=446.6 decode_tps=48.9
+--- 3. 2-SLOT CONCURRENCY (2x ~2048tok -> 64tok) ---
+  slot0: prompt_n=1843 ttft_ms=4268.2 prompt_ms=4237.8 decode_n=29 decode_tps=38.26 wall_ms=5000.2
+  slot1: prompt_n=1843 ttft_ms=3523.8 prompt_ms=3520.3 decode_n=34 decode_tps=21.32 wall_ms=5071.6
+  2-slot combined wall_ms=5092.5 total_decode_tokens=63
+--- 4. IMAGE / MMPROJ TEST ---
+  vision OK (3703 ms): prompt_n=115 reply=上半部分是红色，下半部分是蓝色。
+--- 5. TOOL CALLING TEST ---
+  tool_calling OK (584 ms): n_calls=1 calls=[{"type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"上海\"}"}, "id": "IDQ6wJuCbDengjspsjLf
+VRAM [v4_r1]: GPU0 max_used=7647 MiB / min_free=465 MiB / max_temp=53 C | GPU1 max_used=7190 MiB / min_free=922 MiB / max_temp=56 C
+
+==================== SERVER ROUND: v5_r1 ====================
+Loaded ggml-cuda.dll: <TEMP>/bench-srv-92ad2a6a\srv_v5\ggml-cuda.dll
+--- http_bench.py 18093 ---
+95 0 {"wall_s": 1.9844, "prompt_n": 1164, "prompt_ms": 1466.718, "decode_n": 32, "decode_tps": 60.20200686302878, "message_sha256": "5e4c2862ff1f776e43000dc93c9a8a2b00e9e5c29d341dea672e0ff4605f5fb8"}
+95 1 {"wall_s": 1.9546, "prompt_n": 1164, "prompt_ms": 1436.314, "decode_n": 32, "decode_tps": 60.09650335280331, "message_sha256": "0ba5aa0c92c65c6c65687bf7c864c94041c42e922c4ff2a90f1a099a74d63a32"}
+95 2 {"wall_s": 1.9763, "prompt_n": 1164, "prompt_ms": 1454.269, "decode_n": 32, "decode_tps": 59.662770623591435, "message_sha256": "78612376bd7ebd8e1cf5d37a5a6a273b4b401b87a026dcfaf2703731d4566006"}
+95 3 {"wall_s": 1.9773, "prompt_n": 1164, "prompt_ms": 1457.73, "decode_n": 32, "decode_tps": 59.953197826213085, "message_sha256": "0ececb6ce260b976e8fff9eb2fe7fafd3449c1ba19f748858549129f2bc8a558"}
+95 4 {"wall_s": 1.9784, "prompt_n": 1164, "prompt_ms": 1458.458, "decode_n": 32, "decode_tps": 59.891924057040285, "message_sha256": "f4eaff982e82990cfe1a429a2fa31825a82ab48b3aae696ea793fa9f500afe50"}
+median 95 {'wall_s': 1.9773, 'prompt_ms': 1457.73, 'decode_tps': 59.953197826213085}
+320 0 {"wall_s": 4.1411, "prompt_n": 4039, "prompt_ms": 3606.988, "decode_n": 32, "decode_tps": 58.4057124554892, "message_sha256": "1ed40513ee01bb9004a791dd17aae5987eec1d9e2a16379d8cd5bcc895eb6845"}
+320 1 {"wall_s": 4.1764, "prompt_n": 4039, "prompt_ms": 3636.778, "decode_n": 32, "decode_tps": 57.78170444844568, "message_sha256": "9fa9a12afe8447ff06e8c62476b6aeb5116f55b06884b042b44b0c4167065101"}
+320 2 {"wall_s": 4.2298, "prompt_n": 4039, "prompt_ms": 3689.238, "decode_n": 32, "decode_tps": 57.66916132296777, "message_sha256": "fe5a5b64b45260f67efea6a593bf9ba713cbb33d11ab905927ce28d511157ece"}
+320 3 {"wall_s": 4.1839, "prompt_n": 4039, "prompt_ms": 3642.955, "decode_n": 32, "decode_tps": 57.62735180011117, "message_sha256": "bb97161593f215e7929b29c01c593bcf4dda0560569aef5c56a163b91d8517dd"}
+320 4 {"wall_s": 4.2269, "prompt_n": 4039, "prompt_ms": 3687.33, "decode_n": 32, "decode_tps": 57.79441594081852, "message_sha256": "17d99f83c51e43e8f3913999aea352e255173d38cded36c6946eb4455e2b73b2"}
+median 320 {'wall_s': 4.1839, 'prompt_ms': 3642.955, 'decode_tps': 57.78170444844568}
+--- 1. STREAMING TTFT (cache_prompt=False) ---
+  stream ~512tok: prompt_n=444 ttft_ms=767.5 prompt_ms=762.4 decode_tps=60.64 wall_ms=949.0
+  stream ~2048tok: prompt_n=1843 ttft_ms=1975.1 prompt_ms=1972.3 decode_tps=59.21 wall_ms=2448.1
+  stream ~6144tok: prompt_n=5869 ttft_ms=5061.7 prompt_ms=5041.3 decode_tps=57.57 wall_ms=5531.0
+--- 2. PREFIX CACHE REUSE (cache_prompt=True) ---
+  prefix turn1: cache_n=1 prompt_n=1548 ttft_ms=2046.2 prompt_ms=2043.4 decode_tps=57.49
+  prefix turn2: cache_n=1523 prompt_n=26 ttft_ms=472.4 prompt_ms=450.6 decode_tps=57.33
+  prefix turn3: cache_n=1523 prompt_n=26 ttft_ms=449.5 prompt_ms=447.0 decode_tps=57.9
+--- 3. 2-SLOT CONCURRENCY (2x ~2048tok -> 64tok) ---
+  slot0: prompt_n=1843 ttft_ms=4068.8 prompt_ms=4038.7 decode_n=29 decode_tps=45.25 wall_ms=4687.8
+  slot1: prompt_n=1843 ttft_ms=3343.6 prompt_ms=3341.0 decode_n=34 decode_tps=23.42 wall_ms=4753.0
+  2-slot combined wall_ms=4774.7 total_decode_tokens=63
+--- 4. IMAGE / MMPROJ TEST ---
+  vision OK (3672 ms): prompt_n=115 reply=上半部分是红色，下半部分是蓝色。
+--- 5. TOOL CALLING TEST ---
+  tool_calling OK (539 ms): n_calls=1 calls=[{"type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"上海\"}"}, "id": "OzHsmJgPLU6DLLqnNCtj
+VRAM [v5_r1]: GPU0 max_used=7657 MiB / min_free=454 MiB / max_temp=53 C | GPU1 max_used=7199 MiB / min_free=912 MiB / max_temp=56 C
+
+==================== SERVER ROUND: v5_r2 ====================
+Loaded ggml-cuda.dll: <TEMP>/bench-srv-92ad2a6a\srv_v5\ggml-cuda.dll
+--- http_bench.py 18093 ---
+95 0 {"wall_s": 1.9838, "prompt_n": 1164, "prompt_ms": 1467.162, "decode_n": 32, "decode_tps": 60.315743187239526, "message_sha256": "5e4c2862ff1f776e43000dc93c9a8a2b00e9e5c29d341dea672e0ff4605f5fb8"}
+95 1 {"wall_s": 1.9524, "prompt_n": 1164, "prompt_ms": 1433.736, "decode_n": 32, "decode_tps": 60.07414311986342, "message_sha256": "0ba5aa0c92c65c6c65687bf7c864c94041c42e922c4ff2a90f1a099a74d63a32"}
+95 2 {"wall_s": 1.9757, "prompt_n": 1164, "prompt_ms": 1452.18, "decode_n": 32, "decode_tps": 59.49764792362805, "message_sha256": "78612376bd7ebd8e1cf5d37a5a6a273b4b401b87a026dcfaf2703731d4566006"}
+95 3 {"wall_s": 1.9762, "prompt_n": 1164, "prompt_ms": 1457.285, "decode_n": 32, "decode_tps": 60.040633951622745, "message_sha256": "0ececb6ce260b976e8fff9eb2fe7fafd3449c1ba19f748858549129f2bc8a558"}
+95 4 {"wall_s": 1.9857, "prompt_n": 1164, "prompt_ms": 1465.27, "decode_n": 32, "decode_tps": 59.84313377256907, "message_sha256": "f4eaff982e82990cfe1a429a2fa31825a82ab48b3aae696ea793fa9f500afe50"}
+median 95 {'wall_s': 1.9762, 'prompt_ms': 1457.285, 'decode_tps': 60.040633951622745}
+320 0 {"wall_s": 4.143, "prompt_n": 4039, "prompt_ms": 3610.219, "decode_n": 32, "decode_tps": 58.54889399250575, "message_sha256": "1ed40513ee01bb9004a791dd17aae5987eec1d9e2a16379d8cd5bcc895eb6845"}
+320 1 {"wall_s": 4.1717, "prompt_n": 4039, "prompt_ms": 3631.968, "decode_n": 32, "decode_tps": 57.779550512374136, "message_sha256": "9fa9a12afe8447ff06e8c62476b6aeb5116f55b06884b042b44b0c4167065101"}
+320 2 {"wall_s": 4.2221, "prompt_n": 4039, "prompt_ms": 3683.292, "decode_n": 32, "decode_tps": 57.876961048805214, "message_sha256": "fe5a5b64b45260f67efea6a593bf9ba713cbb33d11ab905927ce28d511157ece"}
+320 3 {"wall_s": 4.183, "prompt_n": 4039, "prompt_ms": 3643.198, "decode_n": 32, "decode_tps": 57.75823520643911, "message_sha256": "bb97161593f215e7929b29c01c593bcf4dda0560569aef5c56a163b91d8517dd"}
+320 4 {"wall_s": 4.2158, "prompt_n": 4039, "prompt_ms": 3676.174, "decode_n": 32, "decode_tps": 57.77976589875494, "message_sha256": "17d99f83c51e43e8f3913999aea352e255173d38cded36c6946eb4455e2b73b2"}
+median 320 {'wall_s': 4.183, 'prompt_ms': 3643.198, 'decode_tps': 57.77976589875494}
+VRAM [v5_r2]: GPU0 max_used=7651 MiB / min_free=461 MiB / max_temp=53 C | GPU1 max_used=7195 MiB / min_free=916 MiB / max_temp=55 C
+
+==================== SERVER ROUND: v4_r2 ====================
+Loaded ggml-cuda.dll: <TEMP>/bench-srv-92ad2a6a\srv_v4\ggml-cuda.dll
+--- http_bench.py 18093 ---
+95 0 {"wall_s": 2.1506, "prompt_n": 1164, "prompt_ms": 1526.327, "decode_n": 32, "decode_tps": 49.8631176994766, "message_sha256": "5e4c2862ff1f776e43000dc93c9a8a2b00e9e5c29d341dea672e0ff4605f5fb8"}
+95 1 {"wall_s": 2.1198, "prompt_n": 1164, "prompt_ms": 1492.135, "decode_n": 32, "decode_tps": 49.587147011494615, "message_sha256": "0ba5aa0c92c65c6c65687bf7c864c94041c42e922c4ff2a90f1a099a74d63a32"}
+95 2 {"wall_s": 2.1418, "prompt_n": 1164, "prompt_ms": 1510.653, "decode_n": 32, "decode_tps": 49.31358668851311, "message_sha256": "78612376bd7ebd8e1cf5d37a5a6a273b4b401b87a026dcfaf2703731d4566006"}
+95 3 {"wall_s": 2.1396, "prompt_n": 1164, "prompt_ms": 1511.177, "decode_n": 32, "decode_tps": 49.52187429111834, "message_sha256": "0ececb6ce260b976e8fff9eb2fe7fafd3449c1ba19f748858549129f2bc8a558"}
+95 4 {"wall_s": 2.1453, "prompt_n": 1164, "prompt_ms": 1515.476, "decode_n": 32, "decode_tps": 49.416250613717956, "message_sha256": "f4eaff982e82990cfe1a429a2fa31825a82ab48b3aae696ea793fa9f500afe50"}
+median 95 {'wall_s': 2.1418, 'prompt_ms': 1511.177, 'decode_tps': 49.52187429111834}
+320 0 {"wall_s": 4.389, "prompt_n": 4039, "prompt_ms": 3746.035, "decode_n": 32, "decode_tps": 48.48098138017534, "message_sha256": "1ed40513ee01bb9004a791dd17aae5987eec1d9e2a16379d8cd5bcc895eb6845"}
+320 1 {"wall_s": 4.4425, "prompt_n": 4039, "prompt_ms": 3792.234, "decode_n": 32, "decode_tps": 47.913224513642135, "message_sha256": "9fa9a12afe8447ff06e8c62476b6aeb5116f55b06884b042b44b0c4167065101"}
+320 2 {"wall_s": 4.5028, "prompt_n": 4039, "prompt_ms": 3854.138, "decode_n": 32, "decode_tps": 48.02694466521346, "message_sha256": "fe5a5b64b45260f67efea6a593bf9ba713cbb33d11ab905927ce28d511157ece"}
+320 3 {"wall_s": 4.4454, "prompt_n": 4039, "prompt_ms": 3794.294, "decode_n": 32, "decode_tps": 47.850508836136704, "message_sha256": "bb97161593f215e7929b29c01c593bcf4dda0560569aef5c56a163b91d8517dd"}
+320 4 {"wall_s": 4.5159, "prompt_n": 4039, "prompt_ms": 3867.192, "decode_n": 32, "decode_tps": 48.02806078183485, "message_sha256": "17d99f83c51e43e8f3913999aea352e255173d38cded36c6946eb4455e2b73b2"}
+median 320 {'wall_s': 4.4454, 'prompt_ms': 3794.294, 'decode_tps': 48.02694466521346}
+VRAM [v4_r2]: GPU0 max_used=7647 MiB / min_free=465 MiB / max_temp=52 C | GPU1 max_used=7190 MiB / min_free=922 MiB / max_temp=55 C
+
+==================== SERVER ROUND: v3_r2 ====================
+Loaded ggml-cuda.dll: <TEMP>/bench-srv-92ad2a6a\srv_v3\ggml-cuda.dll
+--- http_bench.py 18093 ---
+95 0 {"wall_s": 2.3609, "prompt_n": 1164, "prompt_ms": 1686.931, "decode_n": 32, "decode_tps": 46.18173854879101, "message_sha256": "691314aefcc35a7d2118151f8eab39400614635083f1da8660c5c998d5e5785c"}
+95 1 {"wall_s": 2.6004, "prompt_n": 1164, "prompt_ms": 1892.011, "decode_n": 32, "decode_tps": 43.921230814568816, "message_sha256": "4d29e69da2633e6faa2a040277557494a78e0d2c6ec9abb5428ddb6340034c56"}
+95 2 {"wall_s": 2.7293, "prompt_n": 1164, "prompt_ms": 2018.861, "decode_n": 32, "decode_tps": 43.78691872865388, "message_sha256": "691314aefcc35a7d2118151f8eab39400614635083f1da8660c5c998d5e5785c"}
+95 3 {"wall_s": 2.6908, "prompt_n": 1164, "prompt_ms": 1982.722, "decode_n": 32, "decode_tps": 43.924280208569485, "message_sha256": "95cf500f29148cd59102f8fdc431b11ee9491ffbcfefabc87d26afae81a70cf7"}
+95 4 {"wall_s": 2.7372, "prompt_n": 1164, "prompt_ms": 2025.967, "decode_n": 32, "decode_tps": 43.726144567097066, "message_sha256": "b290b7108776e202fe204290a03f3a0256cbe8a0cd1c6b618e4acf1c50bcb5f1"}
+median 95 {'wall_s': 2.6908, 'prompt_ms': 1982.722, 'decode_tps': 43.921230814568816}
+320 0 {"wall_s": 5.8741, "prompt_n": 4039, "prompt_ms": 5126.695, "decode_n": 32, "decode_tps": 41.66425865171771, "message_sha256": "c23adb12d2f4fe50da6d5b74e3dd2ad7341337cf21d4688060bcbe7b393fe84e"}
+320 1 {"wall_s": 6.5937, "prompt_n": 4039, "prompt_ms": 5817.352, "decode_n": 32, "decode_tps": 40.097527534713464, "message_sha256": "2e67e85f17c8c461ec6e933ef7b337c1a5a91ed821156e1404f7982d325d0778"}
+320 2 {"wall_s": 7.0624, "prompt_n": 4039, "prompt_ms": 6283.794, "decode_n": 32, "decode_tps": 39.97745787214177, "message_sha256": "f718a62625c36840f37e54b3a3deac8381b1f62d09f5377a6cc407ce7cb09d0b"}
+320 3 {"wall_s": 6.6034, "prompt_n": 4039, "prompt_ms": 5824.058, "decode_n": 32, "decode_tps": 39.945262105347254, "message_sha256": "0a86cb8f45e845389f0ef51a91d0d1a768f74e0eb9aa1b8bbb41c27b8135d79f"}
+320 4 {"wall_s": 7.0772, "prompt_n": 4039, "prompt_ms": 6297.396, "decode_n": 32, "decode_tps": 39.93358143681026, "message_sha256": "4a0648605d6e9bbc01d263cb5bfab1f2a18b34fd862099aed218577ab60baa4e"}
+median 320 {'wall_s': 6.6034, 'prompt_ms': 5824.058, 'decode_tps': 39.97745787214177}
+VRAM [v3_r2]: GPU0 max_used=7741 MiB / min_free=371 MiB / max_temp=53 C | GPU1 max_used=7284 MiB / min_free=828 MiB / max_temp=56 C
+
+==================== SERVER ROUND: vanilla_r2 ====================
+Loaded ggml-cuda.dll: <TEMP>/bench-srv-92ad2a6a\srv_vanilla\ggml-cuda.dll
+--- http_bench.py 18093 ---
+95 0 {"wall_s": 2.42, "prompt_n": 1164, "prompt_ms": 1706.819, "decode_n": 32, "decode_tps": 43.62835955960689, "message_sha256": "827b84faa36b399c8f8e281fcdaab2acd0797590191823e0c016813df8cf1477"}
+95 1 {"wall_s": 2.7184, "prompt_n": 1164, "prompt_ms": 1919.921, "decode_n": 32, "decode_tps": 38.95255327704061, "message_sha256": "877392cc719de15dc42cb9e110330eb4764e46502d86a0e075fd2e279efbbb20"}
+95 2 {"wall_s": 2.8355, "prompt_n": 1164, "prompt_ms": 2037.09, "decode_n": 32, "decode_tps": 38.955098594097926, "message_sha256": "691314aefcc35a7d2118151f8eab39400614635083f1da8660c5c998d5e5785c"}
+95 3 {"wall_s": 2.8002, "prompt_n": 1164, "prompt_ms": 2002.496, "decode_n": 32, "decode_tps": 38.98640380607911, "message_sha256": "7468c9a919b4f21e486e145b47a56b5e8d29c474d8b7789cd64c1ef33e261040"}
+95 4 {"wall_s": 2.8392, "prompt_n": 1164, "prompt_ms": 2041.029, "decode_n": 32, "decode_tps": 38.9679281381124, "message_sha256": "7b937bfae29654485f7914c2638bee47f134173ee8f321e331d612963cd26607"}
+median 95 {'wall_s': 2.8002, 'prompt_ms': 2002.496, 'decode_tps': 38.9679281381124}
+320 0 {"wall_s": 5.9857, "prompt_n": 4039, "prompt_ms": 5152.518, "decode_n": 32, "decode_tps": 37.35677892981264, "message_sha256": "c23adb12d2f4fe50da6d5b74e3dd2ad7341337cf21d4688060bcbe7b393fe84e"}
+320 1 {"wall_s": 6.7137, "prompt_n": 4039, "prompt_ms": 5847.496, "decode_n": 32, "decode_tps": 35.924826720654345, "message_sha256": "2e67e85f17c8c461ec6e933ef7b337c1a5a91ed821156e1404f7982d325d0778"}
+320 2 {"wall_s": 7.2211, "prompt_n": 4039, "prompt_ms": 6355.523, "decode_n": 32, "decode_tps": 35.948364233464915, "message_sha256": "7f66dfcbb41dc74a54968c8ae7def66254e6614debbaa5727f702bbbe39d416f"}
+320 3 {"wall_s": 6.7189, "prompt_n": 4039, "prompt_ms": 5852.677, "decode_n": 32, "decode_tps": 35.92366106141671, "message_sha256": "6854589bfdaf27f5d09ea97ede381a9de2d93df3539caf3521ff26ce648e88e7"}
+320 4 {"wall_s": 7.2074, "prompt_n": 4039, "prompt_ms": 6341.155, "decode_n": 32, "decode_tps": 35.92661698749522, "message_sha256": "dbe96843d896c57e4ed87a4bc18d73114c447515a62d7b0a754c4b810b89dee3"}
+median 320 {'wall_s': 6.7189, 'prompt_ms': 5852.677, 'decode_tps': 35.92661698749522}
+VRAM [vanilla_r2]: GPU0 max_used=7739 MiB / min_free=373 MiB / max_temp=53 C | GPU1 max_used=7282 MiB / min_free=830 MiB / max_temp=56 C

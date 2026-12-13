@@ -1,0 +1,198 @@
+
+=== 1. GT PREFILL (-fa off -ctk f16 -ctv f16, c=2048, b=256, 3 chunks) ===
+0.25.502.158 I perplexity: 4.36 seconds per pass - ETA 0.35.034.280 I Final estimate: PPL = 59.7561 +/- 5.07125
+
+=== 1-vanilla. VANILLA PREFILL (-fa on -ctk q8_0 -ctv q8_0) vs GT ===
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean PPL(Q)                   :  59.004529 ±   5.004034
+Mean PPL(base)                :  57.904001 ±   4.811430
+Cor(ln(PPL(Q)), ln(PPL(base))):  98.24%
+Mean ln(PPL(Q)/PPL(base))     :   0.018828 ±   0.015838
+Mean PPL(Q)/PPL(base)         :   1.019006 ±   0.016139
+Mean PPL(Q)-PPL(base)         :   1.100528 ±   0.940269
+Mean    KLD:   0.101292 ±   0.005014
+Maximum KLD:   4.353353
+99.9%   KLD:   3.189528
+99.0%   KLD:   1.332835
+95.0%   KLD:   0.456128
+90.0%   KLD:   0.220103
+Median  KLD:   0.021556
+99.9%   Δp: 72.555%
+99.0%   Δp: 25.750%
+95.0%   Δp:  7.676%
+RMS Δp    :  7.564 ± 0.403 %
+Same top p: 88.042 ± 0.586 %
+
+=== 1-v3. V3 PREFILL (-fa on -ctk q8_0 -ctv q8_0) vs GT ===
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean PPL(Q)                   :  59.004529 ±   5.004034
+Mean PPL(base)                :  57.904001 ±   4.811430
+Cor(ln(PPL(Q)), ln(PPL(base))):  98.24%
+Mean ln(PPL(Q)/PPL(base))     :   0.018828 ±   0.015838
+Mean PPL(Q)/PPL(base)         :   1.019006 ±   0.016139
+Mean PPL(Q)-PPL(base)         :   1.100528 ±   0.940269
+Mean    KLD:   0.101292 ±   0.005014
+Maximum KLD:   4.353353
+99.9%   KLD:   3.189528
+99.0%   KLD:   1.332835
+95.0%   KLD:   0.456128
+90.0%   KLD:   0.220103
+Median  KLD:   0.021556
+99.9%   Δp: 72.555%
+99.0%   Δp: 25.750%
+95.0%   Δp:  7.676%
+RMS Δp    :  7.564 ± 0.403 %
+Same top p: 88.042 ± 0.586 %
+
+=== 1-v5. V5 PREFILL (-fa on -ctk q8_0 -ctv q8_0) vs GT ===
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean PPL(Q)                   :  59.651895 ±   5.066383
+Mean PPL(base)                :  57.904001 ±   4.811430
+Cor(ln(PPL(Q)), ln(PPL(base))):  98.36%
+Mean ln(PPL(Q)/PPL(base))     :   0.029739 ±   0.015344
+Mean PPL(Q)/PPL(base)         :   1.030186 ±   0.015807
+Mean PPL(Q)-PPL(base)         :   1.747894 ±   0.930896
+Mean    KLD:   0.106737 ±   0.006317
+Maximum KLD:  10.944731
+99.9%   KLD:   4.231726
+99.0%   KLD:   1.320235
+95.0%   KLD:   0.456793
+90.0%   KLD:   0.241209
+Median  KLD:   0.022365
+99.9%   Δp: 53.554%
+99.0%   Δp: 31.193%
+95.0%   Δp:  8.413%
+RMS Δp    :  7.514 ± 0.375 %
+Same top p: 88.302 ± 0.580 %
+
+=== 2. GT DECODE M=1 (-fa off -ctk f16 -ctv f16, c=2048, b=1, 1 chunk) ===
+1.02.371.836 I perplexity: 41.30 seconds per pass - ETA 1.02.962.877 I Final estimate: PPL = 231.4669 +/- 36.13178
+
+=== 2-vanilla. VANILLA DECODE M=1 (-fa on -ctk q8_0 -ctv q8_0) vs GT ===
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean PPL(Q)                   : 235.466346 ±  36.758563
+Mean PPL(base)                : 222.511898 ±  34.034603
+Cor(ln(PPL(Q)), ln(PPL(base))):  99.18%
+Mean ln(PPL(Q)/PPL(base))     :   0.056587 ±   0.020042
+Mean PPL(Q)/PPL(base)         :   1.058219 ±   0.021209
+Mean PPL(Q)-PPL(base)         :  12.954448 ±   5.286297
+Mean    KLD:   0.063330 ±   0.006122
+Maximum KLD:   4.219390
+99.9%   KLD:   2.251724
+99.0%   KLD:   0.774931
+95.0%   KLD:   0.232207
+90.0%   KLD:   0.144167
+Median  KLD:   0.017831
+99.9%   Δp: 34.268%
+99.0%   Δp: 13.140%
+95.0%   Δp:  4.670%
+RMS Δp    :  4.668 ± 0.529 %
+Same top p: 89.541 ± 0.957 %
+
+=== 2-v3. V3 DECODE M=1 (-fa on -ctk q8_0 -ctv q8_0) vs GT ===
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean PPL(Q)                   : 229.465110 ±  35.759824
+Mean PPL(base)                : 222.511898 ±  34.034603
+Cor(ln(PPL(Q)), ln(PPL(base))):  99.41%
+Mean ln(PPL(Q)/PPL(base))     :   0.030770 ±   0.017036
+Mean PPL(Q)/PPL(base)         :   1.031249 ±   0.017568
+Mean PPL(Q)-PPL(base)         :   6.953212 ±   4.167783
+Mean    KLD:   0.046662 ±   0.004816
+Maximum KLD:   3.743091
+99.9%   KLD:   1.156993
+99.0%   KLD:   0.534921
+95.0%   KLD:   0.172589
+90.0%   KLD:   0.096718
+Median  KLD:   0.013098
+99.9%   Δp: 32.425%
+99.0%   Δp: 11.289%
+95.0%   Δp:  4.340%
+RMS Δp    :  4.284 ± 0.637 %
+Same top p: 91.496 ± 0.873 %
+
+=== 2-v5. V5 DECODE M=1 (-fa on -ctk q8_0 -ctv q8_0) vs GT ===
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean PPL(Q)                   : 237.316099 ±  36.953526
+Mean PPL(base)                : 222.511898 ±  34.034603
+Cor(ln(PPL(Q)), ln(PPL(base))):  99.37%
+Mean ln(PPL(Q)/PPL(base))     :   0.064412 ±   0.017555
+Mean PPL(Q)/PPL(base)         :   1.066532 ±   0.018723
+Mean PPL(Q)-PPL(base)         :  14.804201 ±   4.938910
+Mean    KLD:   0.046949 ±   0.005116
+Maximum KLD:   3.870196
+99.9%   KLD:   1.430233
+99.0%   KLD:   0.522658
+95.0%   KLD:   0.169769
+90.0%   KLD:   0.108401
+Median  KLD:   0.011975
+99.9%   Δp: 25.705%
+99.0%   Δp:  9.288%
+95.0%   Δp:  3.686%
+RMS Δp    :  4.079 ± 0.670 %
+Same top p: 90.420 ± 0.921 %
+
+=== 3. GT DECODE M=2 (-fa off -ctk f16 -ctv f16, c=2048, b=2, 1 chunk) ===
+0.47.516.001 I perplexity: 26.42 seconds per pass - ETA 0.48.117.496 I Final estimate: PPL = 221.2251 +/- 34.45637
+
+=== 3-vanilla. VANILLA DECODE M=2 (-fa on -ctk q8_0 -ctv q8_0) vs GT ===
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean PPL(Q)                   : 226.814790 ±  35.370225
+Mean PPL(base)                : 213.384744 ±  32.619807
+Cor(ln(PPL(Q)), ln(PPL(base))):  99.40%
+Mean ln(PPL(Q)/PPL(base))     :   0.061037 ±   0.017168
+Mean PPL(Q)/PPL(base)         :   1.062938 ±   0.018248
+Mean PPL(Q)-PPL(base)         :  13.430046 ±   4.622992
+Mean    KLD:   0.042943 ±   0.003550
+Maximum KLD:   1.970955
+99.9%   KLD:   1.302817
+99.0%   KLD:   0.465750
+95.0%   KLD:   0.161954
+90.0%   KLD:   0.104406
+Median  KLD:   0.011555
+99.9%   Δp: 19.384%
+99.0%   Δp: 10.620%
+95.0%   Δp:  3.815%
+RMS Δp    :  3.239 ± 0.282 %
+Same top p: 90.518 ± 0.916 %
+
+=== 3-v3. V3 DECODE M=2 (-fa on -ctk q8_0 -ctv q8_0) vs GT ===
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean PPL(Q)                   : 229.529945 ±  35.851811
+Mean PPL(base)                : 213.384744 ±  32.619807
+Cor(ln(PPL(Q)), ln(PPL(base))):  99.39%
+Mean ln(PPL(Q)/PPL(base))     :   0.072937 ±   0.017406
+Mean PPL(Q)/PPL(base)         :   1.075662 ±   0.018723
+Mean PPL(Q)-PPL(base)         :  16.145201 ±   4.974106
+Mean    KLD:   0.051350 ±   0.004621
+Maximum KLD:   2.194216
+99.9%   KLD:   1.458621
+99.0%   KLD:   0.753555
+95.0%   KLD:   0.209262
+90.0%   KLD:   0.106542
+Median  KLD:   0.012831
+99.9%   Δp: 22.206%
+99.0%   Δp:  9.569%
+95.0%   Δp:  3.414%
+RMS Δp    :  3.592 ± 0.343 %
+Same top p: 90.714 ± 0.908 %
+
+=== 3-v5. V5 DECODE M=2 (-fa on -ctk q8_0 -ctv q8_0) vs GT ===
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean PPL(Q)                   : 225.627044 ±  35.211314
+Mean PPL(base)                : 213.384744 ±  32.619807
+Cor(ln(PPL(Q)), ln(PPL(base))):  99.42%
+Mean ln(PPL(Q)/PPL(base))     :   0.055787 ±   0.016915
+Mean PPL(Q)/PPL(base)         :   1.057372 ±   0.017886
+Mean PPL(Q)-PPL(base)         :  12.242301 ±   4.472316
+Mean    KLD:   0.051286 ±   0.004580
+Maximum KLD:   2.332609
+99.9%   KLD:   1.438253
+99.0%   KLD:   0.705698
+95.0%   KLD:   0.200107
+90.0%   KLD:   0.118509
+Median  KLD:   0.013219
+99.9%   Δp: 28.330%
+99.0%   Δp: 14.269%
+95.0%   Δp:  4.042%
+RMS Δp    :  4.070 ± 0.476 %
+Same top p: 90.909 ± 0.899 %

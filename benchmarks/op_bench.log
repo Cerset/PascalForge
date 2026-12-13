@@ -1,0 +1,192 @@
+Duration: 48s
+Command exited with code 0.
+
+Command output:
+
+==================== OP_BENCH: vanilla ====================
+op_bench.cpp
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 8110 MiB):
+  Device 0: NVIDIA P104-100, compute capability 6.1, VMM: no, VRAM: 8110 MiB
+DLL: <TEMP>/op-bench-454b1aaa\ggml-cuda.dll
+
+--- PREFILL DENSE MMQ (M=256) ---
+dense_q_2816x4096_m256       K=2816 N=  4096 M=256 |   0.576 ms
+  [verify dense_q_2816x4096_m256] max_abs=0.052969 rel_l2=0.000729 nan=0
+dense_ffn_2816x2112_m256     K=2816 N=  2112 M=256 |   0.365 ms
+dense_dn_2112x2816_m256      K=2112 N=  2816 M=256 |   0.314 ms
+
+--- PREFILL MOE MMQ_ID (M=256, 128E top-8 skewed) ---
+moe_gu_2816x1408_m256        K=2816 N=1408 E=128 M=256 |   3.751 ms
+  [verify moe_gu_2816x1408_m256] max_abs=0.003334 rel_l2=0.000486 nan=0
+moe_dn_704x2816_m256         K= 704 N=2816 E=128 M=256 |   2.146 ms
+  [verify moe_dn_704x2816_m256] max_abs=0.002492 rel_l2=0.000513 nan=0
+moe_gu_2816x1408_m192        K=2816 N=1408 E=128 M=192 |   3.284 ms
+
+--- PREFILL FLASH ATTN (M=256, Q8_0 KV) ---
+fa_swa_D256_nkv2304_m256     D=256 nq=256 nkv=2304 |   5.067 ms
+  [verify fa_swa_D256_nkv2304_m256] max_abs=0.000017 rel_l2=0.000213 nan=0
+fa_glb_D512_nkv2048_m256     D=512 nq=256 nkv=2048 |  11.459 ms
+  [verify fa_glb_D512_nkv2048_m256] max_abs=0.000009 rel_l2=0.000194 nan=0
+fa_glb_D512_nkv6144_m256     D=512 nq=256 nkv=6144 |  34.253 ms
+
+--- DECODE FLASH ATTN (M=1 & M=2, Q8_0 KV) ---
+fa_swa_D256_nkv2304_m1       D=256 nq=  1 nkv=2304 |   0.205 ms
+  [verify fa_swa_D256_nkv2304_m1] max_abs=0.000047 rel_l2=0.000600 nan=0
+fa_swa_D256_nkv2304_m2       D=256 nq=  2 nkv=2304 |   0.300 ms
+  [verify fa_swa_D256_nkv2304_m2] max_abs=0.000066 rel_l2=0.000706 nan=0
+fa_glb_D512_nkv2048_m1       D=512 nq=  1 nkv=2048 |   0.203 ms
+  [verify fa_glb_D512_nkv2048_m1] max_abs=0.000008 rel_l2=0.000214 nan=0
+fa_glb_D512_nkv6144_m1       D=512 nq=  1 nkv=6144 |   0.498 ms
+fa_glb_D512_nkv6144_m2       D=512 nq=  2 nkv=6144 |   0.592 ms
+  [verify fa_glb_D512_nkv6144_m2] max_abs=0.000005 rel_l2=0.000211 nan=0
+
+--- DECODE DENSE & MOE MMVQ (M=1 & M=2) ---
+mmvq_q_2816x4096_m1          K=2816 N=  4096 M=  1 |   0.044 ms
+  [verify mmvq_q_2816x4096_m1] max_abs=0.031479 rel_l2=0.000738 nan=0
+mmvq_q_2816x4096_m2          K=2816 N=  4096 M=  2 |   0.049 ms
+mmvq_lmh_2816x65536_m1       K=2816 N= 65536 M=  1 |   0.485 ms
+mmvq_moe_gu_m1               K=2816 N=1408 E=128 M=  1 |   0.096 ms
+mmvq_moe_dn_m1               K= 704 N=2816 E=128 M=  1 |   0.064 ms
+mmvq_moe_gu_m2               K=2816 N=1408 E=128 M=  2 |   0.156 ms
+mmvq_moe_dn_m2               K= 704 N=2816 E=128 M=  2 |   0.098 ms
+
+==================== OP_BENCH: v3 ====================
+op_bench.cpp
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 8110 MiB):
+  Device 0: NVIDIA P104-100, compute capability 6.1, VMM: no, VRAM: 8110 MiB
+DLL: <TEMP>/op-bench-2a64a87a\ggml-cuda.dll
+
+--- PREFILL DENSE MMQ (M=256) ---
+dense_q_2816x4096_m256       K=2816 N=  4096 M=256 |   0.573 ms
+  [verify dense_q_2816x4096_m256] max_abs=0.052969 rel_l2=0.000729 nan=0
+dense_ffn_2816x2112_m256     K=2816 N=  2112 M=256 |   0.365 ms
+dense_dn_2112x2816_m256      K=2112 N=  2816 M=256 |   0.319 ms
+
+--- PREFILL MOE MMQ_ID (M=256, 128E top-8 skewed) ---
+moe_gu_2816x1408_m256        K=2816 N=1408 E=128 M=256 |   3.723 ms
+  [verify moe_gu_2816x1408_m256] max_abs=0.003334 rel_l2=0.000486 nan=0
+moe_dn_704x2816_m256         K= 704 N=2816 E=128 M=256 |   2.161 ms
+  [verify moe_dn_704x2816_m256] max_abs=0.002492 rel_l2=0.000513 nan=0
+moe_gu_2816x1408_m192        K=2816 N=1408 E=128 M=192 |   3.319 ms
+
+--- PREFILL FLASH ATTN (M=256, Q8_0 KV) ---
+fa_swa_D256_nkv2304_m256     D=256 nq=256 nkv=2304 |   4.896 ms
+  [verify fa_swa_D256_nkv2304_m256] max_abs=0.000017 rel_l2=0.000213 nan=0
+fa_glb_D512_nkv2048_m256     D=512 nq=256 nkv=2048 |  11.596 ms
+  [verify fa_glb_D512_nkv2048_m256] max_abs=0.000009 rel_l2=0.000194 nan=0
+fa_glb_D512_nkv6144_m256     D=512 nq=256 nkv=6144 |  34.812 ms
+
+--- DECODE FLASH ATTN (M=1 & M=2, Q8_0 KV) ---
+fa_swa_D256_nkv2304_m1       D=256 nq=  1 nkv=2304 |   0.096 ms
+  [verify fa_swa_D256_nkv2304_m1] max_abs=0.000047 rel_l2=0.000600 nan=0
+fa_swa_D256_nkv2304_m2       D=256 nq=  2 nkv=2304 |   0.096 ms
+  [verify fa_swa_D256_nkv2304_m2] max_abs=0.000066 rel_l2=0.000706 nan=0
+fa_glb_D512_nkv2048_m1       D=512 nq=  1 nkv=2048 |   0.203 ms
+  [verify fa_glb_D512_nkv2048_m1] max_abs=0.000008 rel_l2=0.000214 nan=0
+fa_glb_D512_nkv6144_m1       D=512 nq=  1 nkv=6144 |   0.499 ms
+fa_glb_D512_nkv6144_m2       D=512 nq=  2 nkv=6144 |   0.592 ms
+  [verify fa_glb_D512_nkv6144_m2] max_abs=0.000005 rel_l2=0.000211 nan=0
+
+--- DECODE DENSE & MOE MMVQ (M=1 & M=2) ---
+mmvq_q_2816x4096_m1          K=2816 N=  4096 M=  1 |   0.044 ms
+  [verify mmvq_q_2816x4096_m1] max_abs=0.031479 rel_l2=0.000738 nan=0
+mmvq_q_2816x4096_m2          K=2816 N=  4096 M=  2 |   0.048 ms
+mmvq_lmh_2816x65536_m1       K=2816 N= 65536 M=  1 |   0.486 ms
+mmvq_moe_gu_m1               K=2816 N=1408 E=128 M=  1 |   0.097 ms
+mmvq_moe_dn_m1               K= 704 N=2816 E=128 M=  1 |   0.065 ms
+mmvq_moe_gu_m2               K=2816 N=1408 E=128 M=  2 |   0.156 ms
+mmvq_moe_dn_m2               K= 704 N=2816 E=128 M=  2 |   0.098 ms
+
+==================== OP_BENCH: v4 ====================
+op_bench.cpp
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 8110 MiB):
+  Device 0: NVIDIA P104-100, compute capability 6.1, VMM: no, VRAM: 8110 MiB
+DLL: <TEMP>/op-bench-4724e5b3\ggml-cuda.dll
+
+--- PREFILL DENSE MMQ (M=256) ---
+dense_q_2816x4096_m256       K=2816 N=  4096 M=256 |   0.493 ms
+  [verify dense_q_2816x4096_m256] max_abs=0.052969 rel_l2=0.000729 nan=0
+dense_ffn_2816x2112_m256     K=2816 N=  2112 M=256 |   0.308 ms
+dense_dn_2112x2816_m256      K=2112 N=  2816 M=256 |   0.270 ms
+
+--- PREFILL MOE MMQ_ID (M=256, 128E top-8 skewed) ---
+moe_gu_2816x1408_m256        K=2816 N=1408 E=128 M=256 |   3.845 ms
+  [verify moe_gu_2816x1408_m256] max_abs=0.003334 rel_l2=0.000486 nan=0
+moe_dn_704x2816_m256         K= 704 N=2816 E=128 M=256 |   2.113 ms
+  [verify moe_dn_704x2816_m256] max_abs=0.002492 rel_l2=0.000513 nan=0
+moe_gu_2816x1408_m192        K=2816 N=1408 E=128 M=192 |   3.449 ms
+
+--- PREFILL FLASH ATTN (M=256, Q8_0 KV) ---
+fa_swa_D256_nkv2304_m256     D=256 nq=256 nkv=2304 |   1.329 ms
+  [verify fa_swa_D256_nkv2304_m256] max_abs=0.000107 rel_l2=0.000692 nan=0
+fa_glb_D512_nkv2048_m256     D=512 nq=256 nkv=2048 |   5.469 ms
+  [verify fa_glb_D512_nkv2048_m256] max_abs=0.000037 rel_l2=0.000374 nan=0
+fa_glb_D512_nkv6144_m256     D=512 nq=256 nkv=6144 |  15.725 ms
+
+--- DECODE FLASH ATTN (M=1 & M=2, Q8_0 KV) ---
+fa_swa_D256_nkv2304_m1       D=256 nq=  1 nkv=2304 |   0.050 ms
+  [verify fa_swa_D256_nkv2304_m1] max_abs=0.000000 rel_l2=0.000000 nan=0
+fa_swa_D256_nkv2304_m2       D=256 nq=  2 nkv=2304 |   0.078 ms
+  [verify fa_swa_D256_nkv2304_m2] max_abs=0.000000 rel_l2=0.000001 nan=0
+fa_glb_D512_nkv2048_m1       D=512 nq=  1 nkv=2048 |   0.090 ms
+  [verify fa_glb_D512_nkv2048_m1] max_abs=0.000000 rel_l2=0.000000 nan=0
+fa_glb_D512_nkv6144_m1       D=512 nq=  1 nkv=6144 |   0.194 ms
+fa_glb_D512_nkv6144_m2       D=512 nq=  2 nkv=6144 |   0.267 ms
+  [verify fa_glb_D512_nkv6144_m2] max_abs=0.000000 rel_l2=0.000002 nan=0
+
+--- DECODE DENSE & MOE MMVQ (M=1 & M=2) ---
+mmvq_q_2816x4096_m1          K=2816 N=  4096 M=  1 |   0.040 ms
+  [verify mmvq_q_2816x4096_m1] max_abs=0.031479 rel_l2=0.000738 nan=0
+mmvq_q_2816x4096_m2          K=2816 N=  4096 M=  2 |   0.045 ms
+mmvq_lmh_2816x65536_m1       K=2816 N= 65536 M=  1 |   0.424 ms
+mmvq_moe_gu_m1               K=2816 N=1408 E=128 M=  1 |   0.086 ms
+mmvq_moe_dn_m1               K= 704 N=2816 E=128 M=  1 |   0.053 ms
+mmvq_moe_gu_m2               K=2816 N=1408 E=128 M=  2 |   0.152 ms
+mmvq_moe_dn_m2               K= 704 N=2816 E=128 M=  2 |   0.091 ms
+
+==================== OP_BENCH: v5 ====================
+op_bench.cpp
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 8110 MiB):
+  Device 0: NVIDIA P104-100, compute capability 6.1, VMM: no, VRAM: 8110 MiB
+DLL: <TEMP>/op-bench-0172da13\ggml-cuda.dll
+
+--- PREFILL DENSE MMQ (M=256) ---
+dense_q_2816x4096_m256       K=2816 N=  4096 M=256 |   0.494 ms
+  [verify dense_q_2816x4096_m256] max_abs=0.052969 rel_l2=0.000729 nan=0
+dense_ffn_2816x2112_m256     K=2816 N=  2112 M=256 |   0.307 ms
+dense_dn_2112x2816_m256      K=2112 N=  2816 M=256 |   0.269 ms
+
+--- PREFILL MOE MMQ_ID (M=256, 128E top-8 skewed) ---
+moe_gu_2816x1408_m256        K=2816 N=1408 E=128 M=256 |   3.055 ms
+  [verify moe_gu_2816x1408_m256] max_abs=0.003334 rel_l2=0.000486 nan=0
+moe_dn_704x2816_m256         K= 704 N=2816 E=128 M=256 |   2.084 ms
+  [verify moe_dn_704x2816_m256] max_abs=0.002492 rel_l2=0.000513 nan=0
+moe_gu_2816x1408_m192        K=2816 N=1408 E=128 M=192 |   3.463 ms
+
+--- PREFILL FLASH ATTN (M=256, Q8_0 KV) ---
+fa_swa_D256_nkv2304_m256     D=256 nq=256 nkv=2304 |   1.489 ms
+  [verify fa_swa_D256_nkv2304_m256] max_abs=0.000107 rel_l2=0.000692 nan=0
+fa_glb_D512_nkv2048_m256     D=512 nq=256 nkv=2048 |   6.110 ms
+  [verify fa_glb_D512_nkv2048_m256] max_abs=0.000037 rel_l2=0.000374 nan=0
+fa_glb_D512_nkv6144_m256     D=512 nq=256 nkv=6144 |  15.929 ms
+
+--- DECODE FLASH ATTN (M=1 & M=2, Q8_0 KV) ---
+fa_swa_D256_nkv2304_m1       D=256 nq=  1 nkv=2304 |   0.048 ms
+  [verify fa_swa_D256_nkv2304_m1] max_abs=0.000000 rel_l2=0.000000 nan=0
+fa_swa_D256_nkv2304_m2       D=256 nq=  2 nkv=2304 |   0.077 ms
+  [verify fa_swa_D256_nkv2304_m2] max_abs=0.000000 rel_l2=0.000001 nan=0
+fa_glb_D512_nkv2048_m1       D=512 nq=  1 nkv=2048 |   0.091 ms
+  [verify fa_glb_D512_nkv2048_m1] max_abs=0.000000 rel_l2=0.000000 nan=0
+fa_glb_D512_nkv6144_m1       D=512 nq=  1 nkv=6144 |   0.193 ms
+fa_glb_D512_nkv6144_m2       D=512 nq=  2 nkv=6144 |   0.268 ms
+  [verify fa_glb_D512_nkv6144_m2] max_abs=0.000000 rel_l2=0.000002 nan=0
+
+--- DECODE DENSE & MOE MMVQ (M=1 & M=2) ---
+mmvq_q_2816x4096_m1          K=2816 N=  4096 M=  1 |   0.037 ms
+  [verify mmvq_q_2816x4096_m1] max_abs=0.031479 rel_l2=0.000738 nan=0
+mmvq_q_2816x4096_m2          K=2816 N=  4096 M=  2 |   0.041 ms
+mmvq_lmh_2816x65536_m1       K=2816 N= 65536 M=  1 |   0.421 ms
+mmvq_moe_gu_m1               K=2816 N=1408 E=128 M=  1 |   0.082 ms
+mmvq_moe_dn_m1               K= 704 N=2816 E=128 M=  1 |   0.050 ms
+mmvq_moe_gu_m2               K=2816 N=1408 E=128 M=  2 |   0.149 ms
+mmvq_moe_dn_m2               K= 704 N=2816 E=128 M=  2 |   0.089 ms
