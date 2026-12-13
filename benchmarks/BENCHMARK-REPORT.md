@@ -1,5 +1,7 @@
 # Benchmark Report: Dual NVIDIA P104-100 (`sm_61`) — Vanilla `b13171` vs `v3` vs PascalForge `v0.1.1`
 
+> **Package note** — v0.1.2 ships the same CUDA patches as v0.1.1 under updated filenames. The measurements and GPU validation below were performed for v0.1.1.
+
 The main server and offline throughput measurements were collected on identical hardware, driver, CUDA toolkit, compiler flags, power limit, and model configuration using **strict palindrome interleaving** to reduce thermal drift and run-order bias.
 
 ## 1. Testbed & Methodology
@@ -8,7 +10,7 @@ The main server and offline throughput measurements were collected on identical 
 - **Software**: `llama.cpp b13171` (`88405c1afe4557e6e90e078650d94d61a3a568aa`), CUDA 12.6, NVIDIA Driver 582.99, MSVC Release build (`CMAKE_CUDA_ARCHITECTURES=61-real`, `GGML_CUDA_FORCE_MMQ=ON`, `GGML_CUDA_NO_VMM=ON`, `GGML_CUDA_GRAPHS=ON`, `GGML_CUDA_FA=ON`, `GGML_CUDA_FA_QUANTS=q4_0-q4_0;q8_0-q8_0;f16-f16;bf16-bf16;f8_e4m3-f8_e4m3`).
 - **Model**: `gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf` (100% `Q4_0` linear weights & 262,144-vocab `lm_head`; 25 SWA layers with `D=256`, 5 Global layers with `D=512`) + `mmproj-F16.gguf` (CPU offloaded).
 - **Server parameters**: `--ctx-size 32768 --parallel 2 --kv-unified -ctk q8_0 -ctv q8_0 -fa on -ts 51,49 --batch-size 1024 --ubatch-size 256 --backend-sampling --cache-ram 0 --no-mmproj-offload`.
-- **Versioning & Raw Logs**: The tables below compare upstream **Vanilla `b13171`**, Kenneth Perry's **`v3`**, and **PascalForge `v0.1.1`**. The unmodified raw benchmark logs retain the original 8-round palindrome labels (`v4` = PascalForge `v0.1.0`, `v5` = PascalForge `v0.1.1`). The final released patch ([`pascalforge-b13171-v0.1.1.patch`](../patches/pascalforge-b13171-v0.1.1.patch)) adds offset-view alignment handling, multi-architecture guards, and `sm_62` launch-bound scoping on top of the benchmarked `v0.1.1` build; Section 6 reports its standalone verification.
+- **Versioning & Raw Logs**: The tables below compare upstream **Vanilla `b13171`**, Kenneth Perry's **`v3`**, and **PascalForge `v0.1.1`**. The unmodified raw benchmark logs retain the original 8-round palindrome labels (`v4` = PascalForge `v0.1.0`, `v5` = PascalForge `v0.1.1`). The v0.1.1 release patch ([`pascalforge-b13171-v0.1.2.patch`](../patches/pascalforge-b13171-v0.1.2.patch)) adds offset-view alignment handling, multi-architecture guards, and `sm_62` launch-bound scoping on top of the benchmarked `v0.1.1` build; Section 6 reports its standalone verification.
 - **Raw logs**: [probe_palindrome.csv](probe_palindrome.csv) · [server_palindrome.log](server_palindrome.log) · [op_bench.log](op_bench.log) · [kld_quality.log](kld_quality.log).
 
 ---
@@ -100,7 +102,7 @@ A dash means the log has no FP32 check for that exact shape. At `D=512`, the che
 
 ## 6. `v0.1.1` Release Validation
 
-We applied `patches/pascalforge-b13171-v0.1.1.patch` to clean `b13171` (resulting Git tree `a66254846710aed1b1fdc6bfa45afc085434c52a`) and verified the CUDA source files against the build inputs. We built and linked `ggml-cuda.dll` for `61-real` with CUDA 12.6 and MSVC. The following checks ran on P104-100 hardware:
+We applied the v0.1.1 standalone patch (now packaged as `patches/pascalforge-b13171-v0.1.2.patch`) to clean `b13171` (resulting Git tree `a66254846710aed1b1fdc6bfa45afc085434c52a`) and verified the CUDA source files against the build inputs. We built and linked `ggml-cuda.dll` for `61-real` with CUDA 12.6 and MSVC. The following checks ran on P104-100 hardware:
 
 | Check | Result |
 |---|---|

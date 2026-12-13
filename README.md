@@ -1,14 +1,16 @@
 # PascalForge
 
-**`Cerset/PascalForge`** is an independent CUDA optimization project for NVIDIA **Pascal GP10x (`sm_61`)** GPUs (GTX 1060 / 1070 / 1080 / 1080 Ti, Titan Xp, Tesla P4 / P40, P104-100 / P106-100). Release **`v0.1.1`** targets [`llama.cpp b13171`](https://github.com/ggml-org/llama.cpp/commit/88405c1afe4557e6e90e078650d94d61a3a568aa).
+**`Cerset/PascalForge`** is an independent CUDA optimization project for NVIDIA **Pascal GP10x (`sm_61`)** GPUs (GTX 1060 / 1070 / 1080 / 1080 Ti, Titan Xp, Tesla P4 / P40, P104-100 / P106-100). Release **`v0.1.2`** targets [`llama.cpp b13171`](https://github.com/ggml-org/llama.cpp/commit/88405c1afe4557e6e90e078650d94d61a3a568aa).
 
 Built on top of [`s1mply-parad0x1cal/llama-cpp-sm61-optimizations`](https://github.com/s1mply-parad0x1cal/llama-cpp-sm61-optimizations) (`v3`), PascalForge adds native **`Q8_0` DP4A/FP32-Q FlashAttention**, **`Q4_0` MMQ/MMVQ & MoE tuning** (`v0.1.0`), **Pascal CUDA Graphs & width-grouped MoE dispatch** (`v0.1.1`), and **multi-architecture fatbin & offset-view alignment safety guards**.
 
 ---
 
-> **Validation** — We built and linked the `v0.1.1` CUDA backend (`patches/pascalforge-b13171-v0.1.1.patch`) for `sm_61` and verified it on two P104-100 GPUs. All 42 full-vocabulary logit snapshots matched the benchmarked `v0.1.1` build byte for byte. [Regression results](benchmarks/BENCHMARK-REPORT.md#6-v011-release-validation) cover offset views, CUDA Graphs replay, and fallback dispatch.
+> **v0.1.2** updates the package names, installation instructions and checksums. All six patches are byte-for-byte identical to [v0.1.1](https://github.com/Cerset/PascalForge/releases/tag/v0.1.1). If you already applied that release, you can keep your build.
+>
+> **Validation** — The v0.1.1 release patch matched all 42 full-vocabulary logit snapshots from the benchmarked build on two P104-100 GPUs. See the [regression results](benchmarks/BENCHMARK-REPORT.md#6-v011-release-validation) for offset views, repeated graph execution and fallback dispatch.
 
-## Headline Gains (Dual P104-100, Gemma 4 26B A4B IT QAT UD-Q4_K_XL, `Q8_0` KV Cache, 32K ctx)
+## v0.1.1 Benchmark Results (Dual P104-100, Gemma 4 26B A4B IT QAT UD-Q4_K_XL, `Q8_0` KV Cache, 32K ctx)
 
 Measured via strict **palindrome interleaving** with `llama-server` (`--ctx-size 32768 --parallel 2 --kv-unified -ctk q8_0 -ctv q8_0 -fa on -ts 51,49 --batch-size 1024 --ubatch-size 256 --backend-sampling`):
 
@@ -58,8 +60,8 @@ Choose **one** patch set depending on your base tree:
 
 | File | Base | Description |
 |---|---|---|
-| [`patches/pascalforge-b13171-v0.1.1.patch`](patches/pascalforge-b13171-v0.1.1.patch) | Clean upstream `llama.cpp b13171` (`88405c1`) | **Recommended standalone patch** (`v3` baseline + PascalForge `v0.1.0` / `v0.1.1` + multi-arch & alignment hardening) |
-| [`patches/pascalforge-v0.1.1-over-v3.patch`](patches/pascalforge-v0.1.1-over-v3.patch) | PascalForge's local adaptation of [Kenneth Perry's `v3` patches](https://github.com/s1mply-parad0x1cal/llama-cpp-sm61-optimizations/tree/8d93cdca719dcb7637766148a8468ff03b262e5d/patches) to `b13171` | For reviewing PascalForge changes over `v3`. Use the standalone patch above for a clean checkout. |
+| [`patches/pascalforge-b13171-v0.1.2.patch`](patches/pascalforge-b13171-v0.1.2.patch) | Clean upstream `llama.cpp b13171` (`88405c1`) | **Recommended standalone patch** (`v3` baseline + PascalForge `v0.1.0` / `v0.1.1` + multi-arch & alignment hardening) |
+| [`patches/pascalforge-v0.1.2-over-v3.patch`](patches/pascalforge-v0.1.2-over-v3.patch) | PascalForge's local adaptation of [Kenneth Perry's `v3` patches](https://github.com/s1mply-parad0x1cal/llama-cpp-sm61-optimizations/tree/8d93cdca719dcb7637766148a8468ff03b262e5d/patches) to `b13171` | For reviewing PascalForge changes over `v3`. Use the standalone patch above for a clean checkout. |
 | [`patches/upstream-pr-split/`](patches/upstream-pr-split/) | Clean upstream `llama.cpp b13171` (`88405c1`) | 4 independent, stackable patches (`01` CUDA Graphs, `02` `Q4_0` MMVQ, `03` `Q4_0` MMQ/MoE, `04` native `Q8_0` FA) with zero `v3` dependency |
 
 To verify the files, run `sha256sum -c SHA256SUMS.txt` from the `PascalForge` root.
@@ -71,14 +73,15 @@ To verify the files, run `sha256sum -c SHA256SUMS.txt` from the `PascalForge` ro
 Use a CUDA 12.x toolkit that targets Pascal. We tested CUDA 12.6 with MSVC on Windows. The following example uses Bash, Git, CMake and a compatible C++ compiler.
 
 ```bash
-git clone --branch v0.1.1 https://github.com/Cerset/PascalForge.git
-(cd PascalForge && sha256sum -c SHA256SUMS.txt) || exit 1
+set -e
+git clone --branch v0.1.2 https://github.com/Cerset/PascalForge.git
+(cd PascalForge && sha256sum -c SHA256SUMS.txt)
 git clone https://github.com/ggml-org/llama.cpp.git
 cd llama.cpp
 git checkout 88405c1afe4557e6e90e078650d94d61a3a568aa
 
-git apply --check ../PascalForge/patches/pascalforge-b13171-v0.1.1.patch
-git apply ../PascalForge/patches/pascalforge-b13171-v0.1.1.patch
+git apply --check ../PascalForge/patches/pascalforge-b13171-v0.1.2.patch
+git apply ../PascalForge/patches/pascalforge-b13171-v0.1.2.patch
 
 cmake -B build -DCMAKE_BUILD_TYPE=Release \
   -DGGML_CUDA=ON \
