@@ -72,7 +72,7 @@ To verify the files, run `sha256sum -c SHA256SUMS.txt` from the PascalForge root
 Use a CUDA 12.x toolkit that targets Pascal. We tested CUDA 12.6 with MSVC on Windows. The following example uses Bash, Git, CMake and a compatible C++ compiler.
 
 ```bash
-git clone --branch v5.0.0-beta.1 https://github.com/Cerset/PascalForge.git
+git clone --branch v0.1.1 https://github.com/Cerset/PascalForge.git
 (cd PascalForge && sha256sum -c SHA256SUMS.txt) || exit 1
 git clone https://github.com/ggml-org/llama.cpp.git
 cd llama.cpp
