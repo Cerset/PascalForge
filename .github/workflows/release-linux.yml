@@ -34,9 +34,11 @@ jobs:
 
       - name: Resolve release tag
         id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            TAG="${{ github.event.inputs.tag }}"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${INPUT_TAG}" ]]; then
+            TAG="${INPUT_TAG}"
           else
             TAG="${GITHUB_REF_NAME}"
           fi
@@ -171,21 +173,34 @@ jobs:
             /tmp/${{ steps.pkg.outputs.full_name }}
             /tmp/linux-sha256.txt
 
+  publish-linux-release:
+    needs: build-linux-x64-sm61
+    if: ${{ github.event_name == 'push' || inputs.upload_release == true }}
+    runs-on: ubuntu-latest
+    env:
+      LLAMA_TAG: b13681
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Download built Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: pascalforge-linux-x64-sm61
+          path: /tmp/linux-dist
+
       - name: Attach Linux archives to GitHub Release
-        if: ${{ github.event_name == 'push' || github.event.inputs.upload_release == true }}
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          TAG="${{ steps.meta.outputs.tag }}"
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" --clobber \
-              "/tmp/${{ steps.pkg.outputs.plug_name }}" \
-              "/tmp/${{ steps.pkg.outputs.full_name }}"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${INPUT_TAG}" ]]; then
+            TAG="${INPUT_TAG}"
           else
-            echo "Release ${TAG} does not exist yet; creating release and uploading Linux archives..."
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" --clobber /tmp/linux-dist/*.tar.gz
+          else
             gh release create "${TAG}" \
               --title "PascalForge ${TAG} (llama.cpp ${LLAMA_TAG})" \
               --notes "Prebuilt Linux x64 (sm_61, CUDA 12.6) packages built automatically via GitHub Actions." \
-              "/tmp/${{ steps.pkg.outputs.plug_name }}" \
-              "/tmp/${{ steps.pkg.outputs.full_name }}"
+              /tmp/linux-dist/*.tar.gz
           fi
