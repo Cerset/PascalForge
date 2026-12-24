@@ -75,42 +75,36 @@ To verify the files, run `sha256sum -c SHA256SUMS.txt` from the `PascalForge` ro
 
 ## Quick start
 
-### Option 1: Prebuilt ready-to-run bundle (Windows & Linux x64, no build / no CUDA Toolkit required)
+### Option 1: Prebuilt all-in-one bundle or one-line in-place patch (Windows & Linux x64)
 
-Each bundle merges official `llama.cpp b13681` (MIT) with PascalForge's `sm_61` CUDA backend (`GGML_BACKEND_DL=ON`) and includes `setup-cuda-runtime` so users without the 3 GB CUDA Toolkit can auto-fetch only the 3 required CUDA 12.6 runtime libraries (`cudart` / `cublas` / `cublasLt`) from official NVIDIA PyPI wheels (SHA-256 verified, no Python needed).
+No compiler toolchain and no 3 GB CUDA Toolkit required. Both methods auto-detect system CUDA 12.6–12.9 runtime libraries, and if missing (or if stale CUDA 12.4 DLLs are present in the folder), automatically fetch **only** the 3 required CUDA 12.6 runtime libraries (`cudart` / `cublas` / `cublasLt`) from official NVIDIA PyPI wheels (SHA-256 verified, no Python needed).
 
-#### Windows x64 (Pascal GPU + R580-branch or Pascal-compatible driver)
+#### A. Already have `llama.cpp`? Paste one line inside your `llama.cpp` folder to patch in place
 
-1. **Download & extract**: Get `PascalForge-v0.1.4-b13681-win-x64-cuda12.6-sm61-full.zip` (54.0 MiB) from the [`v0.1.4` Release](https://github.com/Cerset/PascalForge/releases/tag/v0.1.4) and extract it.
-2. **CUDA 12.6 runtime (only if you don't already have CUDA 12.6–12.9 Toolkit)**: Double-click `setup-cuda-runtime.bat` (or run `.\setup-cuda-runtime.ps1`; add `-CnMirror` in mainland China).
-3. **Verify & run** (PowerShell):
+**Windows (PowerShell, inside your `llama.cpp` folder):**
 
 ```powershell
-$env:CUDA_DEVICE_ORDER = 'PCI_BUS_ID'
-(Get-FileHash .\ggml-cuda.dll -Algorithm SHA256).Hash   # starts with 297DFD63
-.\llama-server.exe --list-devices                       # confirm CUDA0 appears
+irm https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/patch.ps1 | iex
 ```
 
-Or run the one-line PowerShell installer: `irm https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/install.ps1 | iex`.
-
-#### Linux x64 (Ubuntu 22.04+ / glibc 2.35+, Pascal GPU + R580-branch or Pascal-compatible driver)
-
-1. **Download & extract**: Get `PascalForge-v0.1.4-b13681-linux-x64-cuda12.6-sm61-full.tar.gz` from the [`v0.1.4` Release](https://github.com/Cerset/PascalForge/releases/tag/v0.1.4) and extract it (`tar -xzf ...`).
-2. **CUDA 12.6 runtime (only if CUDA 12.6–12.9 runtime is not installed)**: Run `./setup-cuda-runtime.sh` (add `--cn-mirror` in mainland China).
-3. **Verify & run**:
+**Linux x64 (Ubuntu 22.04+ / glibc 2.35+, inside your `llama.cpp` folder):**
 
 ```bash
-export CUDA_DEVICE_ORDER=PCI_BUS_ID
-./llama-server --list-devices                           # confirm CUDA0 appears
+curl -fsSL https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/patch.sh | bash
 ```
 
-Or run the one-line installer: `curl -fsSL https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/install.sh | bash`.
+*Mainland China mirror for CUDA 12.6 runtime download: prefix with `$env:PASCALFORGE_CN_MIRROR='1'; ` (PowerShell) or `PASCALFORGE_CN_MIRROR=1 ` (Bash). The script backs up any existing `ggml-cuda` library, patches in place, verifies `--list-devices`, and auto-rolls back if your `llama.cpp` build has an incompatible `ggml-base` ABI. If run in an empty folder, it installs the full `b13681` bundle automatically.*
 
-After `--list-devices` shows your Pascal GPU, use `llama-server` / `llama-cli` / `llama-bench` exactly like upstream `llama.cpp`; for Gemma 2/3/4, pass `-fa on -ctk q8_0 -ctv q8_0` to enable native `Q8_0` FlashAttention.
+#### B. Fresh install: download the prebuilt all-in-one bundle
+
+- **Windows x64**: Download `PascalForge-v0.1.4-b13681-win-x64-cuda12.6-sm61-full.zip` (54.0 MiB) from the [`v0.1.4` Release](https://github.com/Cerset/PascalForge/releases/tag/v0.1.4) and extract it. If you don't have CUDA 12.6–12.9 Toolkit installed, double-click `setup-cuda-runtime.bat` (or run `.\setup-cuda-runtime.ps1 -CnMirror` in mainland China).
+- **Linux x64**: Download `PascalForge-v0.1.4-b13681-linux-x64-cuda12.6-sm61-full.tar.gz` from the [`v0.1.4` Release](https://github.com/Cerset/PascalForge/releases/tag/v0.1.4), extract (`tar -xzf ...`), and run `./setup-cuda-runtime.sh` if CUDA 12.6–12.9 runtime is not installed.
+
+Verify device detection (`$env:CUDA_DEVICE_ORDER='PCI_BUS_ID'; .\llama-server.exe --list-devices` on Windows, or `CUDA_DEVICE_ORDER=PCI_BUS_ID ./llama-server --list-devices` on Linux), then use `llama-server` / `llama-cli` / `llama-bench` exactly like upstream `llama.cpp` (for Gemma 2/3/4, pass `-fa on -ctk q8_0 -ctv q8_0` to enable native `Q8_0` FlashAttention).
 
 > [!NOTE]
-> - **Already have official `llama.cpp b13681`?** Lightweight plugin-only archives (`ggml-cuda.dll` 26.7 MiB / `libggml-cuda.so`) are also attached on the Release page — drop the library into your existing `b13681` folder.
-> - **Do not** pair with older upstream CUDA 12.4 `cudart` archives; use system CUDA 12.6–12.9 or run `setup-cuda-runtime`. For CUDA 12.0–12.4 or older glibc, use Option 2 below.
+> - Lightweight plugin-only archives (`ggml-cuda.dll` 26.7 MiB / `libggml-cuda.so`) are also attached on the Release page for manual drop-in.
+> - **Do not** pair with older upstream CUDA 12.4 `cudart` archives. For CUDA 12.0–12.4 or older glibc, use Option 2 below.
 
 ### Option 2: One-click build from source (Windows / Linux, any CUDA 12.x)
 

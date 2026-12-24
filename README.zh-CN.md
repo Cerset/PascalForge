@@ -75,42 +75,36 @@ PascalForge 构建于 [Kenneth Perry 的 Pascal 优化工作](https://github.com
 
 ## 快速开始
 
-### 方式一：预编译开箱整合包（Windows & Linux x64，免编译、免装 3 GB CUDA Toolkit）
+### 方式一：开箱整合包 或 一行指令原地打补丁（Windows & Linux x64，免编译、免装 3 GB CUDA Toolkit）
 
-整合包已将官方 `llama.cpp b13681`（MIT 协议）与 PascalForge `sm_61` CUDA 后端合并打包，并内置 `setup-cuda-runtime` 脚本：如果电脑没装 CUDA 12.6–12.9 Toolkit，运行一次即可从 NVIDIA 官方 PyPI 源自动拉取并校验仅需的 3 个运行库（`cudart` / `cublas` / `cublasLt`，免装 Python），用完后完全按原版 `llama.cpp` 习惯运行，不做额外干预。
+不需要编译环境，也不需要安装 3 GB CUDA Toolkit：两种方式均会自动检测系统 CUDA 12.6–12.9 运行库；如未安装（或目录里残留旧版 CUDA 12.4 `cudart`），会自动从 NVIDIA 官方 PyPI 源拉取并校验仅需的 3 个运行库（`cudart` / `cublas` / `cublasLt`，免装 Python）。打好补丁后完全按原版 `llama.cpp` 习惯使用，不做额外干预。
 
-#### Windows x64（Pascal 显卡 + R580 分支或兼容驱动）
+#### A. 已有 `llama.cpp`？进入你的 `llama.cpp` 目录粘贴一行指令直接打补丁
 
-1. **下载解压**：从 [`v0.1.4` Release](https://github.com/Cerset/PascalForge/releases/tag/v0.1.4) 下载 `PascalForge-v0.1.4-b13681-win-x64-cuda12.6-sm61-full.zip`（54.0 MB）并解压。
-2. **补齐 CUDA 12.6 运行库（已装 CUDA 12.6–12.9 Toolkit 可跳过）**：双击 `setup-cuda-runtime.bat`（或在 PowerShell 运行 `.\setup-cuda-runtime.ps1`，国内可加 `-CnMirror` 走清华镜像）。
-3. **验证设备**（PowerShell）：
+**Windows（PowerShell，先 `cd` 到你的 `llama.cpp` 目录）：**
 
 ```powershell
-$env:CUDA_DEVICE_ORDER = 'PCI_BUS_ID'
-(Get-FileHash .\ggml-cuda.dll -Algorithm SHA256).Hash   # 应以 297DFD63 开头
-.\llama-server.exe --list-devices                       # 确认出现你的 Pascal CUDA 设备
+irm https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/patch.ps1 | iex
 ```
 
-也可直接一行 PowerShell 自动安装：`irm https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/install.ps1 | iex`。
-
-#### Linux x64（Ubuntu 22.04+ / glibc 2.35+，Pascal 显卡 + R580 分支或兼容驱动）
-
-1. **下载解压**：从 [`v0.1.4` Release](https://github.com/Cerset/PascalForge/releases/tag/v0.1.4) 下载 `PascalForge-v0.1.4-b13681-linux-x64-cuda12.6-sm61-full.tar.gz` 并解压（`tar -xzf ...`）。
-2. **补齐 CUDA 12.6 运行库（已装 CUDA 12.6–12.9 可跳过）**：运行 `./setup-cuda-runtime.sh`（国内可加 `--cn-mirror`）。
-3. **验证设备**：
+**Linux x64（Ubuntu 22.04+ / glibc 2.35+，先 `cd` 到你的 `llama.cpp` 目录）：**
 
 ```bash
-export CUDA_DEVICE_ORDER=PCI_BUS_ID
-./llama-server --list-devices                           # 确认出现你的 Pascal CUDA 设备
+curl -fsSL https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/patch.sh | bash
 ```
 
-也可直接一行命令自动安装：`curl -fsSL https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/install.sh | bash`。
+*（国内拉取 CUDA 12.6 运行库可走清华镜像：在指令前加 `$env:PASCALFORGE_CN_MIRROR='1'; ` 或 `PASCALFORGE_CN_MIRROR=1 `。脚本会自动备份原有 `ggml-cuda`、原地替换插件、自动处理旧版 CUDA 12.4 冲突并跑 `--list-devices` 验收；若当前 `llama.cpp` 版本过旧导致 ABI 不兼容会自动回滚原文件。若在空目录运行，则会自动下载整套 `b13681` 整合包。）*
 
-看到 `CUDA0: NVIDIA ...` 即安装成功，随后按原版 `llama.cpp` 正常使用 `llama-server` / `llama-cli` / `llama-bench` 即可；跑 Gemma 2/3/4 时建议加上 `-fa on -ctk q8_0 -ctv q8_0` 启用原生 `Q8_0` FlashAttention。
+#### B. 新装：直接下载预编译完整整合包
+
+- **Windows x64**：从 [`v0.1.4` Release](https://github.com/Cerset/PascalForge/releases/tag/v0.1.4) 下载 `PascalForge-v0.1.4-b13681-win-x64-cuda12.6-sm61-full.zip`（54.0 MB）并解压；若未装 CUDA 12.6–12.9 Toolkit，双击 `setup-cuda-runtime.bat`（国内可跑 `.\setup-cuda-runtime.ps1 -CnMirror`）。
+- **Linux x64**：从 [`v0.1.4` Release](https://github.com/Cerset/PascalForge/releases/tag/v0.1.4) 下载 `PascalForge-v0.1.4-b13681-linux-x64-cuda12.6-sm61-full.tar.gz` 并解压（`tar -xzf ...`）；若未装 CUDA 12.6–12.9 运行库，执行 `./setup-cuda-runtime.sh`。
+
+执行 `$env:CUDA_DEVICE_ORDER='PCI_BUS_ID'; .\llama-server.exe --list-devices`（Linux 为 `CUDA_DEVICE_ORDER=PCI_BUS_ID ./llama-server --list-devices`）确认看到你的 Pascal 显卡后，按原版 `llama.cpp` 正常使用 `llama-server` / `llama-cli` / `llama-bench` 即可（跑 Gemma 2/3/4 建议附加 `-fa on -ctk q8_0 -ctv q8_0` 启用原生 `Q8_0` FlashAttention）。
 
 > [!NOTE]
-> - **已有官方 `llama.cpp b13681`？** Release 页同时提供精简插件包（`ggml-cuda.dll` 26.7 MB / `libggml-cuda.so`），直接放入已有 `b13681` 目录即可。
-> - **勿配上游旧版 CUDA 12.4 `cudart`**；请使用系统 CUDA 12.6–12.9 或运行 `setup-cuda-runtime`。CUDA 12.0–12.4 或更旧 `glibc` 环境请走下方方式二。
+> - Release 页同时附带精简插件包（`ggml-cuda.dll` 26.7 MB / `libggml-cuda.so`），方便手动覆盖。
+> - **勿配上游旧版 CUDA 12.4 `cudart`**；CUDA 12.0–12.4 或更旧 `glibc` 环境请走下方方式二从源码编译。
 
 ### 方式二：一键脚本从源码编译（Windows / Linux，任意 CUDA 12.x）
 

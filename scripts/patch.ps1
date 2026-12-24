@@ -1,0 +1,325 @@
+# SPDX-License-Identifier: MIT
+# PascalForge One-Line In-Place Patcher for Windows x64 (v0.1.4 / llama.cpp b13681, sm_61)
+#
+# Usage inside an existing llama.cpp directory (PowerShell):
+#   irm https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/patch.ps1 | iex
+#
+# Optional env vars (work cleanly with `irm ... | iex`):
+#   $env:PASCALFORGE_CN_MIRROR = '1'                  # Use Tsinghua PyPI mirror for CUDA 12.6 DLLs
+#   $env:PASCALFORGE_PROXY     = 'http://127.0.0.1:...' # Optional HTTP proxy
+#   $env:PASCALFORGE_VERSION   = 'v0.1.4'             # Override release tag
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+function Invoke-PascalForgePatch {
+    param(
+        [string]$TargetDir   = (Get-Location).Path,
+        [string]$Version     = $(if ($env:PASCALFORGE_VERSION) { $env:PASCALFORGE_VERSION } else { 'v0.1.4' }),
+        [string]$LlamaTag    = 'b13681',
+        [switch]$CnMirror    = ($env:PASCALFORGE_CN_MIRROR -eq '1'),
+        [string]$Proxy       = $(if ($env:PASCALFORGE_PROXY) { $env:PASCALFORGE_PROXY } else { '' }),
+        [string]$LocalZip    = ''
+    )
+
+    $ExpectedDllSha256 = '297dfd63b558eff195b2d6c880a9678aa99bdc771508d27c77b796b86275f24d'
+    $PluginZipName     = "PascalForge-$Version-$LlamaTag-win-x64-cuda12.6-sm61-ggml-cuda.zip"
+    $FullZipName       = "PascalForge-$Version-$LlamaTag-win-x64-cuda12.6-sm61-full.zip"
+    $ReleaseBase       = "https://github.com/Cerset/PascalForge/releases/download/$Version"
+    $RequiredCudaDlls  = @('cudart64_12.dll', 'cublas64_12.dll', 'cublasLt64_12.dll')
+
+    $CudaWheels = @(
+        @{
+            Name    = 'nvidia_cuda_runtime_cu12-12.6.77-py3-none-win_amd64.whl'
+            Url     = 'https://files.pythonhosted.org/packages/fa/76/4c80fa138333cc975743fd0687a745fccb30d167f906f13c1c7f9a85e5ea/nvidia_cuda_runtime_cu12-12.6.77-py3-none-win_amd64.whl'
+            CnUrl   = 'https://pypi.tuna.tsinghua.edu.cn/packages/fa/76/4c80fa138333cc975743fd0687a745fccb30d167f906f13c1c7f9a85e5ea/nvidia_cuda_runtime_cu12-12.6.77-py3-none-win_amd64.whl'
+            Sha256  = '86c58044c824bf3c173c49a2dbc7a6c8b53cb4e4dca50068be0bf64e9dab3f7f'
+            Extract = @('cudart64_12.dll')
+            SizeMB  = '0.85 MB'
+        },
+        @{
+            Name    = 'nvidia_cublas_cu12-12.6.4.1-py3-none-win_amd64.whl'
+            Url     = 'https://files.pythonhosted.org/packages/84/f7/985e9bdbe3e0ac9298fcc8cfa51a392862a46a0ffaccbbd56939b62a9c83/nvidia_cublas_cu12-12.6.4.1-py3-none-win_amd64.whl'
+            CnUrl   = 'https://pypi.tuna.tsinghua.edu.cn/packages/84/f7/985e9bdbe3e0ac9298fcc8cfa51a392862a46a0ffaccbbd56939b62a9c83/nvidia_cublas_cu12-12.6.4.1-py3-none-win_amd64.whl'
+            Sha256  = '9e4fa264f4d8a4eb0cdbd34beadc029f453b3bafae02401e999cf3d5a5af75f8'
+            Extract = @('cublas64_12.dll', 'cublasLt64_12.dll')
+            SizeMB  = '414 MB'
+        }
+    )
+
+    function Download-File {
+        param([string]$Url, [string]$OutFile)
+        $curlExe = Get-Command curl.exe -ErrorAction SilentlyContinue
+        if ($curlExe) {
+            $args = @('-fL', '--retry', '3', '-o', $OutFile)
+            if ($Proxy) { $args += @('-x', $Proxy) }
+            $args += $Url
+            & $curlExe.Source @args
+            return ($LASTEXITCODE -eq 0)
+        }
+        try {
+            $iwr = @{ Uri = $Url; OutFile = $OutFile; UseBasicParsing = $true }
+            if ($Proxy) { $iwr.Proxy = $Proxy }
+            Invoke-WebRequest @iwr
+            return $true
+        } catch {
+            return $false
+        }
+    }
+
+    function Test-Cuda126Dll {
+        param([string]$DllPath)
+        if (-not (Test-Path -LiteralPath $DllPath)) { return $false }
+        try {
+            $vi = (Get-Item -LiteralPath $DllPath).VersionInfo
+            $verText = "$($vi.ProductName) $($vi.FileDescription) $($vi.ProductVersion) $($vi.FileVersion)"
+            if ($verText -match '12\.([6-9])([\.\s]|$)') { return $true }
+            if ($verText -match '[\.,]120([6-9])\d') { return $true }
+            return $false
+        } catch {
+            return $false
+        }
+    }
+
+    function Find-SystemCuda126Dir {
+        param([string]$ExcludeDir)
+        $candidates = New-Object System.Collections.Generic.List[string]
+        if ($env:CUDA_PATH) { $candidates.Add((Join-Path $env:CUDA_PATH 'bin')) }
+        foreach ($v in @('v12.9', 'v12.8', 'v12.7', 'v12.6')) {
+            $candidates.Add("C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\$v\bin")
+        }
+        foreach ($p in ($env:PATH -split ';')) {
+            if ($p -and $p.Trim()) { $candidates.Add($p.Trim()) }
+        }
+        $normEx = $ExcludeDir.TrimEnd('\').ToLowerInvariant()
+        foreach ($dir in ($candidates | Select-Object -Unique)) {
+            if ($dir.TrimEnd('\').ToLowerInvariant() -eq $normEx) { continue }
+            if (-not (Test-Path -LiteralPath $dir)) { continue }
+            $cudart = Join-Path $dir 'cudart64_12.dll'
+            if ((Test-Cuda126Dll $cudart) -and
+                (Test-Path -LiteralPath (Join-Path $dir 'cublas64_12.dll')) -and
+                (Test-Path -LiteralPath (Join-Path $dir 'cublasLt64_12.dll'))) {
+                return $dir
+            }
+        }
+        return $null
+    }
+
+    function Invoke-NativeCapture {
+        param([string]$Exe, [string[]]$ArgList)
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            return (& $Exe @ArgList 2>&1 | ForEach-Object { "$_" })
+        } finally {
+            $ErrorActionPreference = $prev
+        }
+    }
+
+    Write-Host "============================================================" -ForegroundColor Cyan
+    Write-Host "  PascalForge $Version ($LlamaTag, sm_61) Patcher" -ForegroundColor Cyan
+    function Invoke-NativeCapture {
+        param([string]$Exe, [string[]]$ArgList)
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            return (& $Exe @ArgList 2>&1 | ForEach-Object { "$_" })
+        } finally {
+            $ErrorActionPreference = $prev
+        }
+    }
+
+    Write-Host "============================================================" -ForegroundColor Cyan
+
+    # 1. GPU pre-check
+    $nvsmi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+    if ($nvsmi) {
+        $gpuInfo = Invoke-NativeCapture $nvsmi.Source @('--query-gpu=name,compute_cap,driver_version', '--format=csv,noheader')
+        Write-Host "[GPU] $($gpuInfo -join ' | ')" -ForegroundColor Green
+        if (($gpuInfo | Out-String) -notmatch '6\.1') {
+            Write-Warning "No sm_61 (Compute Capability 6.1) Pascal GPU detected. This plugin targets Pascal GP10x only."
+        }
+    } else {
+        Write-Warning "nvidia-smi not found. Ensure an NVIDIA R580-branch (or Pascal-compatible) driver is installed."
+    }
+
+    # 2. Decide mode: in-place patch vs fresh bundle
+    $TargetDir = [System.IO.Path]::GetFullPath($TargetDir)
+    $hasLlama = (Test-Path -LiteralPath (Join-Path $TargetDir 'llama-server.exe')) -or
+                (Test-Path -LiteralPath (Join-Path $TargetDir 'llama-cli.exe')) -or
+                (Test-Path -LiteralPath (Join-Path $TargetDir 'ggml-base.dll'))
+
+    $mode = 'patch'
+    if (-not $hasLlama) {
+        $items = @(Get-ChildItem -LiteralPath $TargetDir -Force -ErrorAction SilentlyContinue)
+        if ($items.Count -eq 0) {
+            $mode = 'full'
+            Write-Host "[MODE] Empty directory detected -> installing full llama.cpp $LlamaTag + PascalForge $Version into $TargetDir" -ForegroundColor Yellow
+        } else {
+            $mode = 'full'
+            $TargetDir = Join-Path $TargetDir "PascalForge-$Version-$LlamaTag"
+            New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
+            Write-Host "[MODE] No llama.cpp found in current folder -> installing full bundle into: $TargetDir" -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host "[MODE] Existing llama.cpp detected in $TargetDir -> patching in place" -ForegroundColor Green
+        $srv = Join-Path $TargetDir 'llama-server.exe'
+        if (Test-Path -LiteralPath $srv) {
+            $verLine = (Invoke-NativeCapture $srv @('--version') | Select-String 'version:' | Select-Object -First 1)
+            if ($verLine) {
+                Write-Host "[INFO] Host $verLine"
+                if ($verLine -notmatch ($LlamaTag -replace '^b', '')) {
+                    Write-Warning "Host build differs from $LlamaTag. Will test compatibility after patching and auto-rollback if ABI does not match."
+                }
+            }
+        }
+    }
+
+    $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("pf-patch-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+    $dllPath = Join-Path $TargetDir 'ggml-cuda.dll'
+    $bakPath = $null
+    $hadOldDll = $false
+
+    try {
+        # 3. Backup existing ggml-cuda.dll if present
+        if ($mode -eq 'patch' -and (Test-Path -LiteralPath $dllPath)) {
+            $hadOldDll = $true
+            $oldHash = (Get-FileHash -LiteralPath $dllPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($oldHash -ne $ExpectedDllSha256) {
+                $bakPath = Join-Path $TargetDir 'ggml-cuda.dll.bak'
+                if (Test-Path -LiteralPath $bakPath) {
+                    $bakPath = Join-Path $TargetDir ("ggml-cuda.dll.bak." + (Get-Date -Format 'yyyyMMddHHmmss'))
+                }
+                Copy-Item -LiteralPath $dllPath -Destination $bakPath -Force
+                Write-Host "[BACKUP] Saved previous ggml-cuda.dll -> $(Split-Path $bakPath -Leaf)"
+            }
+        }
+
+        # 4. Obtain and install package
+        if ($LocalZip) {
+            $pkgPath = $LocalZip
+            Write-Host "[STEP] Using local archive: $pkgPath"
+        } elseif ($mode -eq 'full') {
+            $pkgPath = Join-Path $tmpDir $FullZipName
+            Write-Host "[STEP] Downloading $FullZipName..."
+            if (-not (Download-File -Url "$ReleaseBase/$FullZipName" -OutFile $pkgPath)) {
+                throw "Failed to download $ReleaseBase/$FullZipName"
+            }
+        } else {
+            $pkgPath = Join-Path $tmpDir $PluginZipName
+            Write-Host "[STEP] Downloading $PluginZipName (~26.7 MB)..."
+            if (-not (Download-File -Url "$ReleaseBase/$PluginZipName" -OutFile $pkgPath)) {
+                throw "Failed to download $ReleaseBase/$PluginZipName"
+            }
+        }
+
+        if ($mode -eq 'full') {
+            Expand-Archive -LiteralPath $pkgPath -DestinationPath $TargetDir -Force
+        } else {
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($pkgPath)
+            try {
+                $entry = $zip.Entries | Where-Object { $_.Name -ieq 'ggml-cuda.dll' } | Select-Object -First 1
+                if (-not $entry) { throw "ggml-cuda.dll not found inside archive" }
+                [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dllPath, $true)
+            } finally {
+                $zip.Dispose()
+            }
+        }
+
+        $actualDllHash = (Get-FileHash -LiteralPath $dllPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($Version -eq 'v0.1.4' -and $actualDllHash -ne $ExpectedDllSha256) {
+            throw "ggml-cuda.dll SHA-256 mismatch! Expected $ExpectedDllSha256, got $actualDllHash"
+        }
+        Write-Host "[OK] Installed ggml-cuda.dll (SHA-256: $($actualDllHash.Substring(0, 16))...)" -ForegroundColor Green
+
+        # 5. Ensure CUDA 12.6-12.9 runtime DLLs (handle stale local CUDA 12.4 DLLs too!)
+        $localCudart = Join-Path $TargetDir 'cudart64_12.dll'
+        $localHasOldCuda = (Test-Path -LiteralPath $localCudart) -and (-not (Test-Cuda126Dll $localCudart))
+        if ($localHasOldCuda) {
+            Write-Warning "Detected older CUDA 12.x (< 12.6, e.g. 12.4) DLLs in $TargetDir; backing them up as *.cuda124.bak..."
+            foreach ($d in $RequiredCudaDlls) {
+                $p = Join-Path $TargetDir $d
+                if (Test-Path -LiteralPath $p) {
+                    Move-Item -LiteralPath $p -Destination "$p.cuda124.bak" -Force
+                }
+            }
+        }
+
+        $localCudaOk = (Test-Cuda126Dll $localCudart) -and
+                       (Test-Path -LiteralPath (Join-Path $TargetDir 'cublas64_12.dll')) -and
+                       (Test-Path -LiteralPath (Join-Path $TargetDir 'cublasLt64_12.dll'))
+
+        if (-not $localCudaOk) {
+            $sysCuda = Find-SystemCuda126Dir -ExcludeDir $TargetDir
+            if ($sysCuda) {
+                Write-Host "[OK] Found system CUDA 12.6-12.9 runtime in: $sysCuda" -ForegroundColor Green
+                if ($localHasOldCuda) {
+                    foreach ($d in $RequiredCudaDlls) {
+                        Copy-Item -LiteralPath (Join-Path $sysCuda $d) -Destination (Join-Path $TargetDir $d) -Force
+                    }
+                    Write-Host "[OK] Copied CUDA 12.6+ runtime DLLs into $TargetDir." -ForegroundColor Green
+                }
+            } else {
+                Write-Host "[INFO] No CUDA 12.6-12.9 runtime found. Downloading official NVIDIA PyPI CUDA 12.6 wheels (~415 MB, one-time)..." -ForegroundColor Yellow
+                foreach ($w in $CudaWheels) {
+                    $url = if ($CnMirror) { $w.CnUrl } else { $w.Url }
+                    $whlPath = Join-Path $tmpDir $w.Name
+                    Write-Host "[STEP] Downloading $($w.Name) ($($w.SizeMB))..."
+                    if (-not (Download-File -Url $url -OutFile $whlPath)) {
+                        throw "Failed to download $($w.Name)"
+                    }
+                    $h = (Get-FileHash -LiteralPath $whlPath -Algorithm SHA256).Hash.ToLowerInvariant()
+                    if ($h -ne $w.Sha256) { throw "SHA-256 mismatch for $($w.Name)" }
+                    $z = [System.IO.Compression.ZipFile]::OpenRead($whlPath)
+                    try {
+                        foreach ($dllName in $w.Extract) {
+                            $e = $z.Entries | Where-Object { $_.Name -ieq $dllName } | Select-Object -First 1
+                            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, (Join-Path $TargetDir $dllName), $true)
+                            Write-Host "[OK] Extracted $dllName" -ForegroundColor Green
+                        }
+                    } finally {
+                        $z.Dispose()
+                    }
+                }
+            }
+        } else {
+            Write-Host "[OK] Local CUDA 12.6-12.9 runtime DLLs already present." -ForegroundColor Green
+        }
+
+        # 6. Verify device detection (auto-rollback on in-place ABI mismatch)
+        $serverExe = Join-Path $TargetDir 'llama-server.exe'
+        if (Test-Path -LiteralPath $serverExe) {
+            Write-Host "[STEP] Running llama-server.exe --list-devices..."
+            $env:CUDA_DEVICE_ORDER = 'PCI_BUS_ID'
+            $devOut = Invoke-NativeCapture $serverExe @('--list-devices')
+            $devOut | ForEach-Object { Write-Host "  $_" }
+            if (($devOut | Out-String) -match 'CUDA0:') {
+                Write-Host "`n[SUCCESS] PascalForge $Version is active in $TargetDir!" -ForegroundColor Green
+                Write-Host "Use llama-server.exe / llama-cli.exe as usual (for Gemma 2/3/4, add: -fa on -ctk q8_0 -ctv q8_0)." -ForegroundColor Cyan
+            } else {
+                Write-Warning "CUDA0 was NOT detected after patching (likely ggml-base.dll ABI mismatch with your llama.cpp version, or driver issue)."
+                if ($mode -eq 'patch') {
+                    if ($bakPath -and (Test-Path -LiteralPath $bakPath)) {
+                        Copy-Item -LiteralPath $bakPath -Destination $dllPath -Force
+                        Write-Warning "Auto-restored your previous ggml-cuda.dll from $(Split-Path $bakPath -Leaf)."
+                    } elseif (-not $hadOldDll) {
+                        Remove-Item -LiteralPath $dllPath -Force -ErrorAction SilentlyContinue
+                    }
+                    Write-Host "Tip: Either update your llama.cpp to $LlamaTag, or download $FullZipName from Releases." -ForegroundColor Yellow
+                }
+                exit 1
+            }
+        }
+    } finally {
+        Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Auto-run when invoked via `irm ... | iex` or directly executed (not dot-sourced for testing)
+if ($MyInvocation.InvocationName -ne '.') {
+    Invoke-PascalForgePatch
+}

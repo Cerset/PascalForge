@@ -47,11 +47,10 @@ function Test-Cuda126Dll {
     if (-not (Test-Path -LiteralPath $DllPath)) { return $false }
     try {
         $vi = (Get-Item -LiteralPath $DllPath).VersionInfo
-        # NVIDIA cudart64_12.dll FileVersion is e.g. 6.14.11.12060 (ProductVersion 12.6.77)
-        $verText = "$($vi.ProductVersion) $($vi.FileVersion)"
-        if ($verText -match '12\.([6-9])\.') { return $true }
-        if ($verText -match '\.120([6-9])\d') { return $true }
-        # For cublas/cublasLt, ProductVersion is 12.6.x - 12.9.x
+        # NVIDIA cudart64_12.dll uses commas in FileVersion (6,14,11,12060) and dots in ProductName (12.6.77)
+        $verText = "$($vi.ProductName) $($vi.FileDescription) $($vi.ProductVersion) $($vi.FileVersion)"
+        if ($verText -match '12\.([6-9])([\.\s]|$)') { return $true }
+        if ($verText -match '[\.,]120([6-9])\d') { return $true }
         return $false
     } catch {
         return $false
@@ -168,7 +167,13 @@ $serverExe = Join-Path $TargetDir 'llama-server.exe'
 if (Test-Path -LiteralPath $serverExe) {
     Write-Host "`n[STEP] Verifying Pascal CUDA device detection..."
     $env:CUDA_DEVICE_ORDER = 'PCI_BUS_ID'
-    $devOut = & $serverExe --list-devices 2>&1
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $devOut = (& $serverExe --list-devices 2>&1 | ForEach-Object { "$_" })
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
     $devOut | ForEach-Object { Write-Host "  $_" }
     if (($devOut | Out-String) -match 'CUDA0:') {
         Write-Host "`n[SUCCESS] PascalForge CUDA backend is active and ready!" -ForegroundColor Green
