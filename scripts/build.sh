@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# One-click Linux / Bash build helper for PascalForge v0.1.3 (llama.cpp b13171, sm_61).
+# One-click Linux / Bash build helper for PascalForge v0.1.4 (llama.cpp b13681, sm_61).
 
 set -euo pipefail
 
@@ -8,10 +8,10 @@ export CUDA_DEVICE_ORDER=PCI_BUS_ID
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-PATCH_REL="patches/pascalforge-b13171-v0.1.3.patch"
+PATCH_REL="patches/pascalforge-b13681-v0.1.4.patch"
 PATCH_PATH="${REPO_ROOT}/${PATCH_REL}"
 MANIFEST_PATH="${REPO_ROOT}/SHA256SUMS.txt"
-BASE_COMMIT="88405c1afe4557e6e90e078650d94d61a3a568aa"
+BASE_COMMIT="1d113fe07aaf9ab8cd2348b386df10c6df711374"
 
 LLAMA_DIR="${REPO_ROOT}/../llama.cpp"
 BUILD_DIR="build"
@@ -83,7 +83,7 @@ if [[ "${CHECK_ONLY}" -eq 1 ]]; then
         elif git -C "${LLAMA_DIR}" apply --reverse --check "${PATCH_PATH}" 2>/dev/null; then
             echo "[OK] CheckOnly: patch is already applied in ${LLAMA_DIR}."
         else
-            echo "Error: ${LLAMA_DIR} does not match clean b13171 or applied v0.1.3." >&2
+            echo "Error: ${LLAMA_DIR} does not match clean b13681 or applied v0.1.4." >&2
             exit 1
         fi
     else
@@ -100,15 +100,15 @@ fi
 cd "${LLAMA_DIR}"
 
 if [[ "$(git rev-parse HEAD)" != "${BASE_COMMIT}" ]]; then
-    echo "[STEP] Checking out b13171 (${BASE_COMMIT})..."
+    echo "[STEP] Checking out b13681 (${BASE_COMMIT})..."
     git checkout "${BASE_COMMIT}"
 fi
 
 if git apply --reverse --check "${PATCH_PATH}" 2>/dev/null; then
-    echo "[OK] PascalForge v0.1.3 patch is already applied."
+    echo "[OK] PascalForge v0.1.4 patch is already applied."
 else
     git apply --check "${PATCH_PATH}"
-    echo "[STEP] Applying PascalForge v0.1.3 patch..."
+    echo "[STEP] Applying PascalForge v0.1.4 patch..."
     git apply "${PATCH_PATH}"
 fi
 

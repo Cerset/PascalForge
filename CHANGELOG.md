@@ -1,6 +1,6 @@
 # Changelog
 
-All entries target [llama.cpp b13171](https://github.com/ggml-org/llama.cpp/commit/88405c1afe4557e6e90e078650d94d61a3a568aa). Historical logs use internal names.
+`v0.1.4` targets [llama.cpp b13681](https://github.com/ggml-org/llama.cpp/commit/1d113fe07aaf9ab8cd2348b386df10c6df711374). `v0.1.0`–`v0.1.3` targeted [llama.cpp b13171](https://github.com/ggml-org/llama.cpp/commit/88405c1afe4557e6e90e078650d94d61a3a568aa). Historical logs use internal names.
 
 | Version | Name in logs | Status and scope |
 |---|---|---|
@@ -9,6 +9,20 @@ All entries target [llama.cpp b13171](https://github.com/ggml-org/llama.cpp/comm
 | `v0.1.1` | `v5` | Benchmarked build added CUDA Graphs and grouped MoE tiles. The public patch also included offset-view handling and architecture guards. |
 | `v0.1.2` | Same code as the public `v0.1.1` | Documentation, file names and checksums. All six patch contents stayed identical. |
 | `v0.1.3` | `v0.1.3` (logs use `candidate`) | MMVQ partial-block row bounds fix, standalone regression tests, full `CUDA0` backend pass (23,562/23,562) and [validation results](benchmarks/RELIABILITY.md). |
+| `v0.1.4` | `v0.1.4` (`b13681`) | Rebased onto `llama.cpp b13681` (`1d113fe0`). Replaces duplicated MMVQ K-loop with single-loop `max_row` tail clamping (`B3`), adapts `Q4_0` MMQ register blocking to `b13681`'s packed `GGML_CUDA_MMQ_SRAM_LAYOUT_Q4_0` layout, keeps fast single-level INT8 native `Q8_0` FA as default, and adds opt-in 2-term fixed-ratio residual DP4A prefill via `GGML_CUDA_SM61_FA_HIGH_PRECISION=1`. Unified `GGML_BACKEND_DL` DLL (`297dfd63…`) passed **25,561 / 25,561** unfiltered `CUDA0` tests and dropped directly into official `llama-b13681-bin-win-cpu-x64.zip`. |
+
+## v0.1.4
+
+- **Upstream rebase onto `llama.cpp b13681` (`1d113fe07aaf9ab8cd2348b386df10c6df711374`)**:
+  - Adapted `Q4_0` register-blocked MMQ loop and `sm_61` 3-block occupancy (`J=8/16/24`) to `b13681`'s packed `GGML_CUDA_MMQ_SRAM_LAYOUT_Q4_0` (`sram_stride` + `QI8_1`, **33/33 `Q4_0` MMQ kernels 0 spill**).
+  - Updated `mmvq.cu` `full_rows` template parameter to interoperate cleanly with `b13681`'s variadic `typename... group_t` MMVQ groups and moved `unpack_scales_q3_K` `sm_61` `lop3` helper to `quantize-unpack.cuh`.
+  - Updated standalone `patches/pascalforge-b13681-v0.1.4.patch` (`17` files in `ggml/src/ggml-cuda/`) and all 4 zero-`v3`-dependency split patches (`01`–`04`) in `patches/upstream-pr-split/` (verified individually and stacked forward/reverse on clean `b13681`).
+- **Single-loop MMVQ tail clamping (`B3`, enabled by default)**: Replaced the duplicated K-loop accumulation (`accumulate(false/true)`) in `mul_mat_vec_q` and `mul_mat_vec_q_moe` with a single-loop `max_row = nrows_dst - uint32_t(row0) - 1` tail-lane clamp, preserving the compile-time `full_rows` fast path for aligned `Q4_0` (`rpb=8`/`4`/`moe8`).
+- **Optional high-precision native `Q8_0` FlashAttention prefill (`GGML_CUDA_SM61_FA_HIGH_PRECISION=1`)**: Added compile-time templated 2-term fixed-ratio residual DP4A `Q` quantization (`d_lo = d_hi / 254`, `2×8` D-split for `D=512`, **20/20 `sm_61` FA kernels 0 stack / 0 spill**). Unset or `0` keeps the fast single-level INT8 default; `1` reduces single-op RMS error vs FP64 by `252×–255×` on both `D=256` and `D=512`. `M=1/2` exact-FP32-`Q` decode kernels are shared and unchanged.
+- **Unified `GGML_BACKEND_DL` validation on `b13681` (`297dfd63…`, dual P104-100, `61-real`, CUDA 12.6, MSVC 19.44)**:
+  - The exact shipped dual-export DLL (`ggml_backend_init` + `ggml_backend_cuda_init`, `110,028,800` B) passed `tests/test-mmvq-tail.cpp` **80/80**, `test-backend-ops -b CUDA0` `MUL_MAT` (**3,684/3,684**), `MUL_MAT_ID` (**1,761/1,761**), `MUL_MAT_FUSION` (**2,080/2,080**), `FLASH_ATTN_EXT` in both modes (`=0`: **4,740/4,740**; `=1`: **4,740/4,740**), and unfiltered **`all` (25,561/25,561)** with 0 failures.
+  - Dropped directly into official `llama-b13681-bin-win-cpu-x64.zip`: `--list-devices` recognized both P104-100 GPUs; Gemma 4 26B QAT `llama-bench` (`-ts 51/49 -fa 1 -ctk q8_0 -ctv q8_0 -b 1024 -ub 256`) reached **`pp512 1,115.5` / `pp2048 1,349.2` / `tg128 61.34 t/s`** (`d=0`) and **`pp2048 826.0` / `tg128 52.09 t/s`** (`d=16384`) at `HP=0` (`pp2048 1,319.9 / 741.4` and `tg128 61.30 / 52.10` at `HP=1`); 3-chunk KLD matched `b13171` to 6 decimal digits (`Max 10.944731` at `HP=0`, `8.594252` at `HP=1`); and isolated 64K unified KV / 3-slot concurrent `llama-server` smoke tests passed `3/3` HTTP 200 in both modes (`7,837 / 7,458 MiB` VRAM).
+- **Pre-rebase `b13171` dense + MoE mechanism studies** (Gemma 4 E4B dense 11-chunk KLD & Gemma 4 26B 11-chunk held-out KLD + MoE routing replay) are preserved in [RELIABILITY.md](benchmarks/RELIABILITY.md).
 
 ## v0.1.3
 

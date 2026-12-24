@@ -1,0 +1,105 @@
+=== vs -fa off F16 KV :: R_f16_fa_on ===
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+PF_POS chunk=2 logit_position=1759 KLD=-0.00000140
+PF_POS chunk=2 logit_position=1770 KLD=-0.00000026
+Mean PPL(Q)                   :   6.245333 ±   0.194137
+Mean PPL(base)                :   6.177106 ±   0.188507
+Mean PPL(Q)/PPL(base)         :   1.011045 ±   0.002310
+Mean PPL(Q)-PPL(base)         :   0.068227 ±   0.014855
+Mean    KLD:   0.000902 ±   0.000090
+Maximum KLD:   0.770101
+99.9%   KLD:   0.047480
+99.0%   KLD:   0.007113
+Median  KLD:   0.000109
+RMS Δp    :  0.896 ± 0.051 %
+Same top p: 99.094 ± 0.089 %
+=== vs -fa off F16 KV :: R_vanilla_fa (Q8_0) ===
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+PF_POS chunk=2 logit_position=1759 KLD=0.00001167
+PF_POS chunk=2 logit_position=1770 KLD=0.00000037
+Mean PPL(Q)                   :   6.243701 ±   0.193925
+Mean PPL(base)                :   6.177106 ±   0.188507
+Mean PPL(Q)/PPL(base)         :   1.010781 ±   0.002261
+Mean PPL(Q)-PPL(base)         :   0.066595 ±   0.014526
+Mean    KLD:   0.000874 ±   0.000086
+Maximum KLD:   0.922326
+99.9%   KLD:   0.041614
+99.0%   KLD:   0.007634
+Median  KLD:   0.000117
+RMS Δp    :  0.861 ± 0.044 %
+Same top p: 99.147 ± 0.087 %
+=== vs -fa off F16 KV :: V014_dual hp=0 (Q8_0) ===
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+PF_POS chunk=2 logit_position=1759 KLD=0.00000224
+PF_POS chunk=2 logit_position=1770 KLD=0.00000014
+Mean PPL(Q)                   :   6.244964 ±   0.194045
+Mean PPL(base)                :   6.177106 ±   0.188507
+Mean PPL(Q)/PPL(base)         :   1.010985 ±   0.002287
+Mean PPL(Q)-PPL(base)         :   0.067858 ±   0.014706
+Mean    KLD:   0.000881 ±   0.000072
+Maximum KLD:   0.728736
+99.9%   KLD:   0.038551
+99.0%   KLD:   0.007930
+Median  KLD:   0.000120
+RMS Δp    :  0.901 ± 0.047 %
+Same top p: 99.102 ± 0.089 %
+=== vs -fa off F16 KV :: V014_dual hp=1 (Q8_0) ===
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+PF_POS chunk=2 logit_position=1759 KLD=0.00000345
+PF_POS chunk=2 logit_position=1770 KLD=-0.00000066
+Mean PPL(Q)                   :   6.250672 ±   0.194260
+Mean PPL(base)                :   6.177106 ±   0.188507
+Mean PPL(Q)/PPL(base)         :   1.011909 ±   0.002306
+Mean PPL(Q)-PPL(base)         :   0.073566 ±   0.014879
+Mean    KLD:   0.000915 ±   0.000087
+Maximum KLD:   0.889106
+99.9%   KLD:   0.044418
+99.0%   KLD:   0.007821
+Median  KLD:   0.000114
+RMS Δp    :  0.890 ± 0.049 %
+Same top p: 99.067 ± 0.091 %
+=== vs -fa on F16 KV :: R_vanilla_fa (Q8_0) ===
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+PF_POS chunk=2 logit_position=1759 KLD=0.00001462
+PF_POS chunk=2 logit_position=1770 KLD=0.00000077
+Mean PPL(Q)                   :   6.243701 ±   0.193925
+Mean PPL(base)                :   6.173167 ±   0.188364
+Mean PPL(Q)/PPL(base)         :   1.011426 ±   0.002285
+Mean PPL(Q)-PPL(base)         :   0.070535 ±   0.014703
+Mean    KLD:   0.000886 ±   0.000059
+Maximum KLD:   0.491751
+99.9%   KLD:   0.045735
+99.0%   KLD:   0.007659
+Median  KLD:   0.000116
+RMS Δp    :  0.909 ± 0.050 %
+Same top p: 99.076 ± 0.090 %
+=== vs -fa on F16 KV :: V014_dual hp=0 (Q8_0) ===
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+PF_POS chunk=2 logit_position=1759 KLD=0.00000243
+PF_POS chunk=2 logit_position=1770 KLD=0.00000157
+Mean PPL(Q)                   :   6.244964 ±   0.194045
+Mean PPL(base)                :   6.173167 ±   0.188364
+Mean PPL(Q)/PPL(base)         :   1.011631 ±   0.002317
+Mean PPL(Q)-PPL(base)         :   0.071797 ±   0.014912
+Mean    KLD:   0.000994 ±   0.000075
+Maximum KLD:   0.449800
+99.9%   KLD:   0.041183
+99.0%   KLD:   0.008720
+Median  KLD:   0.000122
+RMS Δp    :  1.027 ± 0.083 %
+Same top p: 98.943 ± 0.096 %
+=== vs -fa on F16 KV :: V014_dual hp=1 (Q8_0) ===
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+PF_POS chunk=2 logit_position=1759 KLD=0.00000754
+PF_POS chunk=2 logit_position=1770 KLD=-0.00000041
+Mean PPL(Q)                   :   6.250672 ±   0.194260
+Mean PPL(base)                :   6.173167 ±   0.188364
+Mean PPL(Q)/PPL(base)         :   1.012555 ±   0.002337
+Mean PPL(Q)-PPL(base)         :   0.077505 ±   0.015101
+Mean    KLD:   0.000891 ±   0.000052
+Maximum KLD:   0.306026
+99.9%   KLD:   0.044950
+99.0%   KLD:   0.007691
+Median  KLD:   0.000116
+RMS Δp    :  0.921 ± 0.050 %
+Same top p: 99.111 ± 0.088 %

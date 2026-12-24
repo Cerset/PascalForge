@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# One-click Windows build helper for PascalForge v0.1.3 (llama.cpp b13171, sm_61).
+# One-click Windows build helper for PascalForge v0.1.4 (llama.cpp b13681, sm_61).
 # Run from an x64 Developer PowerShell for Visual Studio 2022 with CUDA 12.x on PATH.
 
 [CmdletBinding()]
@@ -18,10 +18,10 @@ $ErrorActionPreference = 'Stop'
 
 $env:CUDA_DEVICE_ORDER = 'PCI_BUS_ID'
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$PatchRel = 'patches/pascalforge-b13171-v0.1.3.patch'
+$PatchRel = 'patches/pascalforge-b13681-v0.1.4.patch'
 $PatchPath = Join-Path $RepoRoot ($PatchRel -replace '/', '\')
 $ManifestPath = Join-Path $RepoRoot 'SHA256SUMS.txt'
-$BaseCommit = '88405c1afe4557e6e90e078650d94d61a3a568aa'
+$BaseCommit = '1d113fe07aaf9ab8cd2348b386df10c6df711374'
 
 if (-not (Test-Path -LiteralPath $PatchPath)) {
     throw "Patch file not found: $PatchPath"
@@ -77,7 +77,7 @@ if ($CheckOnly) {
             } elseif (Test-GitApply @('apply', '--reverse', '--check', $PatchPath)) {
                 Write-Host '[OK] CheckOnly: patch is already applied in existing llama.cpp tree.'
             } else {
-                throw 'CheckOnly: existing llama.cpp tree does not match clean b13171 or applied v0.1.3.'
+                throw 'CheckOnly: existing llama.cpp tree does not match clean b13681 or applied v0.1.4.'
             }
         } finally {
             Pop-Location
@@ -98,18 +98,18 @@ Push-Location -LiteralPath $TargetLlama
 try {
     $head = (& git rev-parse HEAD).Trim()
     if ($head -ne $BaseCommit) {
-        Write-Host "[STEP] Checking out b13171 ($BaseCommit)..."
+        Write-Host "[STEP] Checking out b13681 ($BaseCommit)..."
         & git checkout $BaseCommit
         if ($LASTEXITCODE -ne 0) { throw "git checkout $BaseCommit failed." }
     }
 
     if (Test-GitApply @('apply', '--reverse', '--check', $PatchPath)) {
-        Write-Host '[OK] PascalForge v0.1.3 patch is already applied.'
+        Write-Host '[OK] PascalForge v0.1.4 patch is already applied.'
     } else {
         if (-not (Test-GitApply @('apply', '--check', $PatchPath))) {
-            throw 'Patch check failed. Start from a clean llama.cpp b13171 checkout.'
+            throw 'Patch check failed. Start from a clean llama.cpp b13681 checkout.'
         }
-        Write-Host '[STEP] Applying PascalForge v0.1.3 patch...'
+        Write-Host '[STEP] Applying PascalForge v0.1.4 patch...'
         & git apply $PatchPath
         if ($LASTEXITCODE -ne 0) { throw 'git apply failed.' }
     }

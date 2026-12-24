@@ -1,12 +1,17 @@
 diff --git a/ggml/src/ggml-cuda/fattn-dp4a-sm61.cuh b/ggml/src/ggml-cuda/fattn-dp4a-sm61.cuh
 new file mode 100644
-index 0000000..fbcf0e0
+index 0000000..096ef87
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/fattn-dp4a-sm61.cuh
-@@ -0,0 +1,415 @@
+@@ -0,0 +1,420 @@
 +#pragma once
 +
-+#include "common.cuh"
++#include "common-arch.cuh"
++#include "common-context.cuh"
++#include "common-launch.cuh"
++#include "common-reduce.cuh"
++#include "common-fastdiv.cuh"
++#include "common-math.cuh"
 +#include "fattn-common.cuh"
 +
 +template <ggml_type type>
@@ -421,14 +426,22 @@ index 0000000..fbcf0e0
 +}
 diff --git a/ggml/src/ggml-cuda/fattn-tile-dp4a-sm61.cuh b/ggml/src/ggml-cuda/fattn-tile-dp4a-sm61.cuh
 new file mode 100644
-index 0000000..3eeb5f8
+index 0000000..b9b57d8
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/fattn-tile-dp4a-sm61.cuh
-@@ -0,0 +1,1400 @@
+@@ -0,0 +1,1550 @@
 +#pragma once
 +
-+#include "common.cuh"
++#include "common-arch.cuh"
++#include "common-context.cuh"
++#include "common-launch.cuh"
++#include "common-reduce.cuh"
++#include "common-fastdiv.cuh"
++#include "common-math.cuh"
 +#include "fattn-common.cuh"
++
++#include <cstdlib>
++#include <type_traits>
 +
 +// Dedicated Pascal (sm_61) DP4A FlashAttention kernels for native Q8_0 K/V caches
 +// covering both prefill and decode for D=256 (GQA%2==0) and D=512 (GQA%8==0).
@@ -438,6 +451,8 @@ index 0000000..3eeb5f8
 +//   - Lane-owns-row K@Q with 0-way smem bank conflicts, 0 warp reductions, and broadcast Q8_1 reads
 +//   - Exact FP32 online softmax + exact FP32 V@P with unrolled full-tile fast path & dead-row ballot skip
 +//   - D=512 prefill uses 2-warp D-split (cpw=8, 8 V channels/warp) to halve I2F/LDS pressure and fit all 32x512 KV rows in smem
++//   - Optional high-precision prefill mode (GGML_CUDA_SM61_FA_HIGH_PRECISION=1): 2-term fixed-ratio
++//     residual DP4A Q quantization (d_lo = d_hi / 254, 2x8 D-split for D=512); default remains fast single-level INT8.
 +
 +template <int row_bytes, int stride_smem, int nthreads>
 +static __device__ __forceinline__ void ggml_cuda_fattn_tile_dp4a_load_rows(
@@ -477,7 +492,7 @@ index 0000000..3eeb5f8
 +    }
 +}
 +
-+template <int D, int ncols1, int ncols2, int nwarps, int min_blocks_per_sm, bool use_logit_softcap>
++template <int D, int ncols1, int ncols2, int nwarps, int min_blocks_per_sm, bool use_logit_softcap, bool high_precision = false>
 +__launch_bounds__(nwarps * WARP_SIZE, min_blocks_per_sm)
 +static __global__ void flash_attn_tile_dp4a_sm61_q8(
 +        const float2 * Q_ptr,
@@ -545,22 +560,27 @@ index 0000000..3eeb5f8
 +
 +    const bool has_mask = mask_ptr != nullptr;
 +
-+    __shared__ __align__(16) int   Q_i32_smem[ncols * q_words];
-+    __shared__ __align__(16) float Q_d_smem  [ncols * q_blocks];
-+    __shared__ __align__(16) char  KV_smem   [kv_smem_bytes];
++    using q_i32_t = std::conditional_t<high_precision, int2, int>;
++    __shared__ __align__(16) q_i32_t Q_i32_smem[ncols * q_words];
++    __shared__ __align__(16) float   Q_d_smem  [ncols * q_blocks];
++    __shared__ __align__(16) char    KV_smem   [kv_smem_bytes];
 +
 +    for (int jc = int(threadIdx.y); jc < ncols; jc += nwarps) {
 +        const int j_tok  = jc / ncols2;
 +        const int c_head = jc % ncols2;
 +        const int q_row  = col_Q_0 + j_tok;
 +
-+        int   * dst_q32 = Q_i32_smem + jc * q_words;
-+        float * dst_qd  = Q_d_smem   + jc * q_blocks;
++        q_i32_t * dst_q32 = Q_i32_smem + jc * q_words;
++        float   * dst_qd  = Q_d_smem   + jc * q_blocks;
 +
 +        if (ncols1 > 1 && q_row >= int(ne01.z)) {
 +#pragma unroll
 +            for (int w0 = 0; w0 < q_words; w0 += WARP_SIZE) {
-+                dst_q32[w0 + int(threadIdx.x)] = 0;
++                if constexpr (high_precision) {
++                    dst_q32[w0 + int(threadIdx.x)] = make_int2(0, 0);
++                } else {
++                    dst_q32[w0 + int(threadIdx.x)] = 0;
++                }
 +            }
 +            if (int(threadIdx.x) < q_blocks) {
 +                dst_qd[int(threadIdx.x)] = 0.0f;
@@ -584,18 +604,43 @@ index 0000000..3eeb5f8
 +                    amax = fmaxf(amax, ggml_cuda_shfl_xor(amax, mask, WARP_SIZE));
 +                }
 +
-+                const float d = amax / 127.0f;
-+                int q32 = 0;
-+                int8_t * q8 = (int8_t *) &q32;
-+                if (d != 0.0f) {
-+                    q8[0] = (int8_t) roundf(vals[0] / d);
-+                    q8[1] = (int8_t) roundf(vals[1] / d);
-+                    q8[2] = (int8_t) roundf(vals[2] / d);
-+                    q8[3] = (int8_t) roundf(vals[3] / d);
-+                }
-+                dst_q32[w] = q32;
-+                if ((int(threadIdx.x) & (QI8_1 - 1)) == 0) {
-+                    dst_qd[w / QI8_1] = d;
++                if constexpr (high_precision) {
++                    const float d_hi = __fdiv_rn(amax, 127.0f);
++                    const float d_lo = __fdiv_rn(d_hi, 254.0f);
++                    int q32_hi = 0;
++                    int q32_lo = 0;
++                    if (d_lo != 0.0f) {
++                        const float inv_d_hi = __fdiv_rn(1.0f, d_hi);
++                        const float inv_d_lo = __fdiv_rn(1.0f, d_lo);
++                        int8_t * q8_hi = (int8_t *) &q32_hi;
++                        int8_t * q8_lo = (int8_t *) &q32_lo;
++#pragma unroll
++                        for (int i = 0; i < 4; ++i) {
++                            const float qf_hi = fminf(fmaxf(rintf(vals[i] * inv_d_hi), -127.0f), 127.0f);
++                            const float res   = fmaf(-qf_hi, d_hi, vals[i]);
++                            const float qf_lo = fminf(fmaxf(rintf(res * inv_d_lo), -127.0f), 127.0f);
++                            q8_hi[i] = (int8_t) int(qf_hi);
++                            q8_lo[i] = (int8_t) int(qf_lo);
++                        }
++                    }
++                    dst_q32[w] = make_int2(q32_hi, q32_lo);
++                    if ((int(threadIdx.x) & (QI8_1 - 1)) == 0) {
++                        dst_qd[w / QI8_1] = d_lo;
++                    }
++                } else {
++                    const float d = amax / 127.0f;
++                    int q32 = 0;
++                    int8_t * q8 = (int8_t *) &q32;
++                    if (d != 0.0f) {
++                        q8[0] = (int8_t) roundf(vals[0] / d);
++                        q8[1] = (int8_t) roundf(vals[1] / d);
++                        q8[2] = (int8_t) roundf(vals[2] / d);
++                        q8[3] = (int8_t) roundf(vals[3] / d);
++                    }
++                    dst_q32[w] = q32;
++                    if ((int(threadIdx.x) & (QI8_1 - 1)) == 0) {
++                        dst_qd[w / QI8_1] = d;
++                    }
 +                }
 +            }
 +        }
@@ -679,13 +724,27 @@ index 0000000..3eeb5f8
 +#pragma unroll
 +                    for (int jc0 = 0; jc0 < cpw; ++jc0) {
 +                        const int jc = int(threadIdx.y) * cpw + jc0;
-+                        const int * qp = Q_i32_smem + jc * q_words + ib0 * 8;
-+                        int sumi = 0;
++                        if constexpr (high_precision) {
++                            const int2 * qp = Q_i32_smem + jc * q_words + ib0 * 8;
++                            int sumi_hi = 0;
++                            int sumi_lo = 0;
 +#pragma unroll
-+                        for (int k = 0; k < 8; ++k) {
-+                            sumi = ggml_cuda_dp4a(kq0[k], qp[k], sumi);
++                            for (int k = 0; k < 8; ++k) {
++                                const int2 q2 = qp[k];
++                                sumi_hi = ggml_cuda_dp4a(kq0[k], q2.x, sumi_hi);
++                                sumi_lo = ggml_cuda_dp4a(kq0[k], q2.y, sumi_lo);
++                            }
++                            const int sumi = 254 * sumi_hi + sumi_lo;
++                            kq_acc[jc0] = fmaf(kd0 * Q_d_smem[jc * q_blocks + ib0], float(sumi), kq_acc[jc0]);
++                        } else {
++                            const int * qp = Q_i32_smem + jc * q_words + ib0 * 8;
++                            int sumi = 0;
++#pragma unroll
++                            for (int k = 0; k < 8; ++k) {
++                                sumi = ggml_cuda_dp4a(kq0[k], qp[k], sumi);
++                            }
++                            kq_acc[jc0] += (kd0 * Q_d_smem[jc * q_blocks + ib0]) * float(sumi);
 +                        }
-+                        kq_acc[jc0] += (kd0 * Q_d_smem[jc * q_blocks + ib0]) * float(sumi);
 +                    }
 +
 +                    int kq1[8];
@@ -697,13 +756,27 @@ index 0000000..3eeb5f8
 +#pragma unroll
 +                    for (int jc0 = 0; jc0 < cpw; ++jc0) {
 +                        const int jc = int(threadIdx.y) * cpw + jc0;
-+                        const int * qp = Q_i32_smem + jc * q_words + ib1 * 8;
-+                        int sumi = 0;
++                        if constexpr (high_precision) {
++                            const int2 * qp = Q_i32_smem + jc * q_words + ib1 * 8;
++                            int sumi_hi = 0;
++                            int sumi_lo = 0;
 +#pragma unroll
-+                        for (int k = 0; k < 8; ++k) {
-+                            sumi = ggml_cuda_dp4a(kq1[k], qp[k], sumi);
++                            for (int k = 0; k < 8; ++k) {
++                                const int2 q2 = qp[k];
++                                sumi_hi = ggml_cuda_dp4a(kq1[k], q2.x, sumi_hi);
++                                sumi_lo = ggml_cuda_dp4a(kq1[k], q2.y, sumi_lo);
++                            }
++                            const int sumi = 254 * sumi_hi + sumi_lo;
++                            kq_acc[jc0] = fmaf(kd1 * Q_d_smem[jc * q_blocks + ib1], float(sumi), kq_acc[jc0]);
++                        } else {
++                            const int * qp = Q_i32_smem + jc * q_words + ib1 * 8;
++                            int sumi = 0;
++#pragma unroll
++                            for (int k = 0; k < 8; ++k) {
++                                sumi = ggml_cuda_dp4a(kq1[k], qp[k], sumi);
++                            }
++                            kq_acc[jc0] += (kd1 * Q_d_smem[jc * q_blocks + ib1]) * float(sumi);
 +                        }
-+                        kq_acc[jc0] += (kd1 * Q_d_smem[jc * q_blocks + ib1]) * float(sumi);
 +                    }
 +                }
 +            }
@@ -910,8 +983,8 @@ index 0000000..3eeb5f8
 +// 8 warps = 4 warp-pairs (1 token x 8 GQA heads = 8 Q cols per pair).
 +// Each warp holds only 256 channels (8 elems/thread x 8 heads = 64 VKQ regs),
 +// doubling arithmetic intensity (8 I2F -> 64 FFMA) and loading all 32x512 K/V rows in one pass.
-+template <bool use_logit_softcap>
-+__launch_bounds__(256, 1)
++template <bool use_logit_softcap, bool high_precision = false>
++__launch_bounds__(high_precision ? 128 : 256, high_precision ? 2 : 1)
 +static __global__ void flash_attn_tile_dp4a_sm61_q8_d512_split(
 +        const float2 * Q_ptr,
 +        const char   * K_ptr,
@@ -940,11 +1013,11 @@ index 0000000..3eeb5f8
 +    GGML_UNUSED_VARS(KV_rows_ptr, max_bias, m0, m1, n_head_log2, ne00, ne03, ne10, ne13, ne31, bias);
 +
 +    constexpr int D         = 512;
-+    constexpr int ncols1    = 4;
++    constexpr int ncols1    = high_precision ? 2 : 4;
 +    constexpr int ncols2    = 8;
-+    constexpr int ncols     = ncols1 * ncols2; // 32
-+    constexpr int nwarps    = 8;
-+    constexpr int nthreads  = nwarps * WARP_SIZE; // 256
++    constexpr int ncols     = ncols1 * ncols2; // 16 (high_precision) or 32 (default)
++    constexpr int nwarps    = high_precision ? 4 : 8;
++    constexpr int nthreads  = nwarps * WARP_SIZE; // 128 or 256
 +    constexpr int nbatch_fa = WARP_SIZE; // 32
 +    constexpr int q_words   = D / 4;     // 128
 +    constexpr int q_blocks  = D / QK8_0; // 16
@@ -975,23 +1048,28 @@ index 0000000..3eeb5f8
 +
 +    const bool has_mask = mask_ptr != nullptr;
 +
-+    // Total smem: 16384 + 2048 + 17536 = 35968 B (35.1 KiB <= 48 KiB)
-+    __shared__ __align__(16) int   Q_i32_smem[ncols * q_words];
-+    __shared__ __align__(16) float Q_d_smem  [ncols * q_blocks];
-+    __shared__ __align__(16) char  KV_smem   [kv_smem_bytes];
++    // Total smem: default 4x8 = 35968 B (35.1 KiB); high_precision 2x8 = 34944 B (34.1 KiB <= 48 KiB)
++    using q_i32_t = std::conditional_t<high_precision, int2, int>;
++    __shared__ __align__(16) q_i32_t Q_i32_smem[ncols * q_words];
++    __shared__ __align__(16) float   Q_d_smem  [ncols * q_blocks];
++    __shared__ __align__(16) char    KV_smem   [kv_smem_bytes];
 +
 +    for (int jc = int(threadIdx.y); jc < ncols; jc += nwarps) {
 +        const int j_tok  = jc / ncols2;
 +        const int c_head = jc % ncols2;
 +        const int q_row  = col_Q_0 + j_tok;
 +
-+        int   * dst_q32 = Q_i32_smem + jc * q_words;
-+        float * dst_qd  = Q_d_smem   + jc * q_blocks;
++        q_i32_t * dst_q32 = Q_i32_smem + jc * q_words;
++        float   * dst_qd  = Q_d_smem   + jc * q_blocks;
 +
 +        if (q_row >= int(ne01.z)) {
 +#pragma unroll
 +            for (int w0 = 0; w0 < q_words; w0 += WARP_SIZE) {
-+                dst_q32[w0 + int(threadIdx.x)] = 0;
++                if constexpr (high_precision) {
++                    dst_q32[w0 + int(threadIdx.x)] = make_int2(0, 0);
++                } else {
++                    dst_q32[w0 + int(threadIdx.x)] = 0;
++                }
 +            }
 +            if (int(threadIdx.x) < q_blocks) {
 +                dst_qd[int(threadIdx.x)] = 0.0f;
@@ -1015,18 +1093,43 @@ index 0000000..3eeb5f8
 +                    amax = fmaxf(amax, ggml_cuda_shfl_xor(amax, mask, WARP_SIZE));
 +                }
 +
-+                const float d = amax / 127.0f;
-+                int q32 = 0;
-+                int8_t * q8 = (int8_t *) &q32;
-+                if (d != 0.0f) {
-+                    q8[0] = (int8_t) roundf(vals[0] / d);
-+                    q8[1] = (int8_t) roundf(vals[1] / d);
-+                    q8[2] = (int8_t) roundf(vals[2] / d);
-+                    q8[3] = (int8_t) roundf(vals[3] / d);
-+                }
-+                dst_q32[w] = q32;
-+                if ((int(threadIdx.x) & (QI8_1 - 1)) == 0) {
-+                    dst_qd[w / QI8_1] = d;
++                if constexpr (high_precision) {
++                    const float d_hi = __fdiv_rn(amax, 127.0f);
++                    const float d_lo = __fdiv_rn(d_hi, 254.0f);
++                    int q32_hi = 0;
++                    int q32_lo = 0;
++                    if (d_lo != 0.0f) {
++                        const float inv_d_hi = __fdiv_rn(1.0f, d_hi);
++                        const float inv_d_lo = __fdiv_rn(1.0f, d_lo);
++                        int8_t * q8_hi = (int8_t *) &q32_hi;
++                        int8_t * q8_lo = (int8_t *) &q32_lo;
++#pragma unroll
++                        for (int i = 0; i < 4; ++i) {
++                            const float qf_hi = fminf(fmaxf(rintf(vals[i] * inv_d_hi), -127.0f), 127.0f);
++                            const float res   = fmaf(-qf_hi, d_hi, vals[i]);
++                            const float qf_lo = fminf(fmaxf(rintf(res * inv_d_lo), -127.0f), 127.0f);
++                            q8_hi[i] = (int8_t) int(qf_hi);
++                            q8_lo[i] = (int8_t) int(qf_lo);
++                        }
++                    }
++                    dst_q32[w] = make_int2(q32_hi, q32_lo);
++                    if ((int(threadIdx.x) & (QI8_1 - 1)) == 0) {
++                        dst_qd[w / QI8_1] = d_lo;
++                    }
++                } else {
++                    const float d = amax / 127.0f;
++                    int q32 = 0;
++                    int8_t * q8 = (int8_t *) &q32;
++                    if (d != 0.0f) {
++                        q8[0] = (int8_t) roundf(vals[0] / d);
++                        q8[1] = (int8_t) roundf(vals[1] / d);
++                        q8[2] = (int8_t) roundf(vals[2] / d);
++                        q8[3] = (int8_t) roundf(vals[3] / d);
++                    }
++                    dst_q32[w] = q32;
++                    if ((int(threadIdx.x) & (QI8_1 - 1)) == 0) {
++                        dst_qd[w / QI8_1] = d;
++                    }
 +                }
 +            }
 +        }
@@ -1097,13 +1200,27 @@ index 0000000..3eeb5f8
 +#pragma unroll
 +                for (int c = 0; c < ncols2; ++c) {
 +                    const int jc = pair_id * ncols2 + c;
-+                    const int * qp = Q_i32_smem + jc * q_words + ib0 * 8;
-+                    int sumi = 0;
++                    if constexpr (high_precision) {
++                        const int2 * qp = Q_i32_smem + jc * q_words + ib0 * 8;
++                        int sumi_hi = 0;
++                        int sumi_lo = 0;
 +#pragma unroll
-+                    for (int k = 0; k < 8; ++k) {
-+                        sumi = ggml_cuda_dp4a(kq0[k], qp[k], sumi);
++                        for (int k = 0; k < 8; ++k) {
++                            const int2 q2 = qp[k];
++                            sumi_hi = ggml_cuda_dp4a(kq0[k], q2.x, sumi_hi);
++                            sumi_lo = ggml_cuda_dp4a(kq0[k], q2.y, sumi_lo);
++                        }
++                        const int sumi = 254 * sumi_hi + sumi_lo;
++                        kq_half[c] = fmaf(kd0 * Q_d_smem[jc * q_blocks + ib0], float(sumi), kq_half[c]);
++                    } else {
++                        const int * qp = Q_i32_smem + jc * q_words + ib0 * 8;
++                        int sumi = 0;
++#pragma unroll
++                        for (int k = 0; k < 8; ++k) {
++                            sumi = ggml_cuda_dp4a(kq0[k], qp[k], sumi);
++                        }
++                        kq_half[c] += (kd0 * Q_d_smem[jc * q_blocks + ib0]) * float(sumi);
 +                    }
-+                    kq_half[c] += (kd0 * Q_d_smem[jc * q_blocks + ib0]) * float(sumi);
 +                }
 +
 +                int kq1[8];
@@ -1115,13 +1232,27 @@ index 0000000..3eeb5f8
 +#pragma unroll
 +                for (int c = 0; c < ncols2; ++c) {
 +                    const int jc = pair_id * ncols2 + c;
-+                    const int * qp = Q_i32_smem + jc * q_words + ib1 * 8;
-+                    int sumi = 0;
++                    if constexpr (high_precision) {
++                        const int2 * qp = Q_i32_smem + jc * q_words + ib1 * 8;
++                        int sumi_hi = 0;
++                        int sumi_lo = 0;
 +#pragma unroll
-+                    for (int k = 0; k < 8; ++k) {
-+                        sumi = ggml_cuda_dp4a(kq1[k], qp[k], sumi);
++                        for (int k = 0; k < 8; ++k) {
++                            const int2 q2 = qp[k];
++                            sumi_hi = ggml_cuda_dp4a(kq1[k], q2.x, sumi_hi);
++                            sumi_lo = ggml_cuda_dp4a(kq1[k], q2.y, sumi_lo);
++                        }
++                        const int sumi = 254 * sumi_hi + sumi_lo;
++                        kq_half[c] = fmaf(kd1 * Q_d_smem[jc * q_blocks + ib1], float(sumi), kq_half[c]);
++                    } else {
++                        const int * qp = Q_i32_smem + jc * q_words + ib1 * 8;
++                        int sumi = 0;
++#pragma unroll
++                        for (int k = 0; k < 8; ++k) {
++                            sumi = ggml_cuda_dp4a(kq1[k], qp[k], sumi);
++                        }
++                        kq_half[c] += (kd1 * Q_d_smem[jc * q_blocks + ib1]) * float(sumi);
 +                    }
-+                    kq_half[c] += (kd1 * Q_d_smem[jc * q_blocks + ib1]) * float(sumi);
 +                }
 +            }
 +        }
@@ -1742,12 +1873,20 @@ index 0000000..3eeb5f8
 +        /*need_f16_K=*/false, /*need_f16_V=*/false, /*stream_k=*/false, /*use_sparse=*/false);
 +}
 +
-+template <int D, int ncols1, int ncols2, int nwarps, int min_blocks_per_sm>
++static bool ggml_cuda_flash_attn_sm61_high_precision() {
++    static const bool enabled = []() {
++        const char * env = std::getenv("GGML_CUDA_SM61_FA_HIGH_PRECISION");
++        return env != nullptr && std::atoi(env) != 0;
++    }();
++    return enabled;
++}
++
++template <int D, int ncols1, int ncols2, int nwarps, int min_blocks_per_sm, bool high_precision>
 +static void ggml_cuda_flash_attn_tile_dp4a_sm61_q8_launch(
 +        ggml_backend_cuda_context & ctx, ggml_tensor * dst, const float logit_softcap) {
 +    fattn_kernel_t kernel = logit_softcap == 0.0f
-+        ? flash_attn_tile_dp4a_sm61_q8<D, ncols1, ncols2, nwarps, min_blocks_per_sm, false>
-+        : flash_attn_tile_dp4a_sm61_q8<D, ncols1, ncols2, nwarps, min_blocks_per_sm, true>;
++        ? flash_attn_tile_dp4a_sm61_q8<D, ncols1, ncols2, nwarps, min_blocks_per_sm, false, high_precision>
++        : flash_attn_tile_dp4a_sm61_q8<D, ncols1, ncols2, nwarps, min_blocks_per_sm, true, high_precision>;
 +    launch_fattn<D, ncols1, ncols2, char, char>(
 +        ctx, dst, kernel, nwarps, /*nbytes_shared=*/0, /*nbatch_fa=*/WARP_SIZE,
 +        /*need_f16_K=*/false, /*need_f16_V=*/false, /*stream_k=*/false, /*use_sparse=*/false);
@@ -1797,6 +1936,7 @@ index 0000000..3eeb5f8
 +    GGML_ASSERT(reinterpret_cast<uintptr_t>(dst->data) % 16 == 0);
 +    float logit_softcap = 0.0f;
 +    memcpy(&logit_softcap, (const float *) dst->op_params + 2, sizeof(float));
++    const bool high_precision = ggml_cuda_flash_attn_sm61_high_precision();
 +
 +    if (Q->ne[0] == 256) {
 +        if (Q->ne[1] == 1) {
@@ -1804,9 +1944,17 @@ index 0000000..3eeb5f8
 +        } else if (Q->ne[1] == 2) {
 +            ggml_cuda_flash_attn_decode_fp32q_q8_sm61_launch<256, 2, 2, 4, 4>(ctx, dst, logit_softcap);
 +        } else if (Q->ne[1] <= 8) {
-+            ggml_cuda_flash_attn_tile_dp4a_sm61_q8_launch<256,  8, 2, 4, 3>(ctx, dst, logit_softcap);
++            if (high_precision) {
++                ggml_cuda_flash_attn_tile_dp4a_sm61_q8_launch<256,  8, 2, 4, 3, true>(ctx, dst, logit_softcap);
++            } else {
++                ggml_cuda_flash_attn_tile_dp4a_sm61_q8_launch<256,  8, 2, 4, 3, false>(ctx, dst, logit_softcap);
++            }
 +        } else {
-+            ggml_cuda_flash_attn_tile_dp4a_sm61_q8_launch<256, 16, 2, 8, 2>(ctx, dst, logit_softcap);
++            if (high_precision) {
++                ggml_cuda_flash_attn_tile_dp4a_sm61_q8_launch<256, 16, 2, 8, 2, true>(ctx, dst, logit_softcap);
++            } else {
++                ggml_cuda_flash_attn_tile_dp4a_sm61_q8_launch<256, 16, 2, 8, 2, false>(ctx, dst, logit_softcap);
++            }
 +        }
 +        return;
 +    }
@@ -1816,27 +1964,35 @@ index 0000000..3eeb5f8
 +        ggml_cuda_flash_attn_decode_fp32q_q8_sm61_launch<512, 1, 8, 4, 3>(ctx, dst, logit_softcap);
 +    } else if (Q->ne[1] <= 2) {
 +        ggml_cuda_flash_attn_decode_fp32q_q8_sm61_launch<512, 2, 8, 8, 2>(ctx, dst, logit_softcap);
++    } else if (high_precision) {
++        fattn_kernel_t kernel = logit_softcap == 0.0f
++            ? flash_attn_tile_dp4a_sm61_q8_d512_split<false, true>
++            : flash_attn_tile_dp4a_sm61_q8_d512_split<true, true>;
++        launch_fattn<512, 2, 8, char, char>(
++            ctx, dst, kernel, /*nwarps=*/4, /*nbytes_shared=*/0, /*nbatch_fa=*/WARP_SIZE,
++            /*need_f16_K=*/false, /*need_f16_V=*/false, /*stream_k=*/false, /*use_sparse=*/false);
 +    } else {
 +        fattn_kernel_t kernel = logit_softcap == 0.0f
-+            ? flash_attn_tile_dp4a_sm61_q8_d512_split<false>
-+            : flash_attn_tile_dp4a_sm61_q8_d512_split<true>;
++            ? flash_attn_tile_dp4a_sm61_q8_d512_split<false, false>
++            : flash_attn_tile_dp4a_sm61_q8_d512_split<true, false>;
 +        launch_fattn<512, 4, 8, char, char>(
 +            ctx, dst, kernel, /*nwarps=*/8, /*nbytes_shared=*/0, /*nbatch_fa=*/WARP_SIZE,
 +            /*need_f16_K=*/false, /*need_f16_V=*/false, /*stream_k=*/false, /*use_sparse=*/false);
 +    }
 +}
 diff --git a/ggml/src/ggml-cuda/fattn-vec.cuh b/ggml/src/ggml-cuda/fattn-vec.cuh
-index 0ea46cc..c0aefa0 100644
+index e39c625..1beb541 100644
 --- a/ggml/src/ggml-cuda/fattn-vec.cuh
 +++ b/ggml/src/ggml-cuda/fattn-vec.cuh
-@@ -1,5 +1,6 @@
- #include "common.cuh"
+@@ -4,6 +4,7 @@
+ #include "common-math.cuh"
  #include "fattn-common.cuh"
+ #include "fattn-vec-quant.cuh"
 +#include "fattn-dp4a-sm61.cuh"
  
  static int ggml_cuda_fattn_vec_get_nthreads_host(const int cc) {
      return 128;
-@@ -602,6 +603,66 @@ void ggml_cuda_flash_attn_ext_vec_case(ggml_backend_cuda_context & ctx, ggml_ten
+@@ -606,6 +607,66 @@ void ggml_cuda_flash_attn_ext_vec_case(ggml_backend_cuda_context & ctx, ggml_ten
      // the kv_rows variant exists for one query per sequence without softcap
      GGML_ASSERT(!dst->src[5] || (Q->ne[1] == 1 && logit_softcap == 0.0f));
  
@@ -1904,44 +2060,42 @@ index 0ea46cc..c0aefa0 100644
          constexpr int cols_per_block = 1;
          if (logit_softcap == 0.0f) {
 diff --git a/ggml/src/ggml-cuda/fattn.cu b/ggml/src/ggml-cuda/fattn.cu
-index 9515082..9ec38b4 100644
+index 55f66c4..650a05d 100644
 --- a/ggml/src/ggml-cuda/fattn.cu
 +++ b/ggml/src/ggml-cuda/fattn.cu
-@@ -3,6 +3,7 @@
+@@ -7,6 +7,7 @@
  #include "fattn-mma-f16.cuh"
  #include "fattn-tile.cuh"
  #include "fattn-vec.cuh"
 +#include "fattn-tile-dp4a-sm61.cuh"
  #include "fattn.cuh"
  
- #if !defined(GGML_USE_MUSA)
-@@ -117,10 +118,29 @@ void ggml_cuda_flash_attn_ext_compact_mask(
-     const dim3 block_dim(256, 1, 1);
-     const ggml_cuda_kernel_launch_params launch_params(blocks_num, block_dim, 0, stream);
-     // the last group of queries is partial only if ncols1 does not divide n_queries
--    GGML_ASSERT(ncols1 == 1 || ncols1 == 8);
--    const auto kernel = ncols1 == 1       ? flash_attn_mask_to_sparse_indices<1, false> :
--                        n_queries % 8 != 0 ? flash_attn_mask_to_sparse_indices<8, true>  :
--                                             flash_attn_mask_to_sparse_indices<8, false>;
-+    GGML_ASSERT(ncols1 == 1 || ncols1 == 2 || ncols1 == 4 || ncols1 == 8);
+ template <int ncols1>
+@@ -311,9 +312,28 @@ static void launch_mask_to_sparse_indices(
+         const ggml_tensor * mask, int32_t * indices, int32_t * counts, const int32_t n_queries, const int32_t ncols1, const int32_t n_kv_max,
+         const int64_t s31, const int64_t s33, const dim3 blocks_num, cudaStream_t stream) {
+     const ggml_cuda_kernel_launch_params launch_params(blocks_num, dim3(nthreads, 1, 1), 0, stream);
+-    const auto kernel = ncols1 == 1       ? flash_attn_mask_to_sparse_indices<1, false, aligned, nthreads> :
+-                        n_queries % 8 != 0 ? flash_attn_mask_to_sparse_indices<8, true,  aligned, nthreads> :
+-                                             flash_attn_mask_to_sparse_indices<8, false, aligned, nthreads>;
 +    const bool oob = n_queries % ncols1 != 0;
-+    using compact_mask_kernel_t = decltype(&flash_attn_mask_to_sparse_indices<1, false>);
++    using compact_mask_kernel_t = decltype(&flash_attn_mask_to_sparse_indices<1, false, aligned, nthreads>);
 +    compact_mask_kernel_t kernel = nullptr;
 +    switch (ncols1) {
 +        case 1:
-+            kernel = flash_attn_mask_to_sparse_indices<1, false>;
++            kernel = flash_attn_mask_to_sparse_indices<1, false, aligned, nthreads>;
 +            break;
 +        case 2:
-+            kernel = oob ? flash_attn_mask_to_sparse_indices<2, true>
-+                         : flash_attn_mask_to_sparse_indices<2, false>;
++            kernel = oob ? flash_attn_mask_to_sparse_indices<2, true,  aligned, nthreads>
++                         : flash_attn_mask_to_sparse_indices<2, false, aligned, nthreads>;
 +            break;
 +        case 4:
-+            kernel = oob ? flash_attn_mask_to_sparse_indices<4, true>
-+                         : flash_attn_mask_to_sparse_indices<4, false>;
++            kernel = oob ? flash_attn_mask_to_sparse_indices<4, true,  aligned, nthreads>
++                         : flash_attn_mask_to_sparse_indices<4, false, aligned, nthreads>;
 +            break;
 +        case 8:
-+            kernel = oob ? flash_attn_mask_to_sparse_indices<8, true>
-+                         : flash_attn_mask_to_sparse_indices<8, false>;
++            kernel = oob ? flash_attn_mask_to_sparse_indices<8, true,  aligned, nthreads>
++                         : flash_attn_mask_to_sparse_indices<8, false, aligned, nthreads>;
 +            break;
 +        default:
 +            GGML_ABORT("unsupported ncols1 for sparse mask compaction");
@@ -1949,7 +2103,16 @@ index 9515082..9ec38b4 100644
      ggml_cuda_kernel_launch(kernel, launch_params,
          (const half *) mask->data, indices, counts, int(mask->ne[0]), n_queries, n_kv_max, s31, s33);
      CUDA_CHECK(cudaGetLastError());
-@@ -617,10 +637,11 @@ static void ggml_cuda_flash_attn_ext_vec(ggml_backend_cuda_context & ctx, ggml_t
+@@ -345,7 +365,7 @@ void ggml_cuda_flash_attn_ext_compact_mask(
+     const int64_t s33 = mask->nb[3] / sizeof(half);
+     const dim3 blocks_num((n_queries + ncols1 - 1)/ncols1, mask->ne[3], 1);
+     // the last group of queries is partial only if ncols1 does not divide n_queries
+-    GGML_ASSERT(ncols1 == 1 || ncols1 == 8);
++    GGML_ASSERT(ncols1 == 1 || ncols1 == 2 || ncols1 == 4 || ncols1 == 8);
+ 
+     if (mask->ne[0] % 8 == 0 && s31 % 8 == 0 && s33 % 8 == 0 && (uintptr_t) mask->data % 16 == 0) {
+         launch_mask_to_sparse_indices<true>(mask, indices, counts, n_queries, ncols1, n_kv_max, s31, s33, blocks_num, stream);
+@@ -904,10 +924,11 @@ static void ggml_cuda_flash_attn_ext_vec(ggml_backend_cuda_context & ctx, ggml_t
  
  // Best FlashAttention kernel for a specific GPU:
  enum best_fattn_kernel {
@@ -1965,7 +2128,7 @@ index 9515082..9ec38b4 100644
  };
  
  // K/V types for which there is a vector kernel template instance, other kernels convert these to f16:
-@@ -869,6 +890,11 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
+@@ -1191,6 +1212,11 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
          return BEST_FATTN_KERNEL_MMA_F16;
      }
  
@@ -1977,7 +2140,7 @@ index 9515082..9ec38b4 100644
      // If there are no tensor cores available, use the generic tile kernel:
      if (can_use_vector_kernel) {
          if (!ggml_is_quantized(K->type) && !ggml_is_quantized(V->type)) {
-@@ -878,7 +904,43 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
+@@ -1200,7 +1226,43 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
                  }
              }
          } else {
@@ -2022,7 +2185,7 @@ index 9515082..9ec38b4 100644
                  return BEST_FATTN_KERNEL_VEC;
              }
          }
-@@ -912,6 +974,10 @@ size_t ggml_cuda_flash_attn_ext_get_alloc_size(int device, const ggml_tensor * d
+@@ -1237,6 +1299,10 @@ size_t ggml_cuda_flash_attn_ext_get_alloc_size(int device, const ggml_tensor * d
              need_f16_K = K->type == GGML_TYPE_F32 || f16_fallback;
              need_f16_V = V->type == GGML_TYPE_F32 || f16_fallback;
          } break;
@@ -2033,7 +2196,7 @@ index 9515082..9ec38b4 100644
          case BEST_FATTN_KERNEL_NONE:
              break;
      }
-@@ -922,8 +988,7 @@ size_t ggml_cuda_flash_attn_ext_get_alloc_size(int device, const ggml_tensor * d
+@@ -1247,8 +1313,7 @@ size_t ggml_cuda_flash_attn_ext_get_alloc_size(int device, const ggml_tensor * d
      return f16_extra.end - (uintptr_t) dst->data;
  }
  
@@ -2043,7 +2206,7 @@ index 9515082..9ec38b4 100644
      switch (ggml_cuda_get_best_fattn_kernel(ggml_cuda_get_device(), dst)) {
          case BEST_FATTN_KERNEL_NONE:
              GGML_ABORT("fatal error");
-@@ -933,12 +998,71 @@ void ggml_cuda_flash_attn_ext(ggml_backend_cuda_context & ctx, ggml_tensor * dst
+@@ -1258,12 +1323,71 @@ void ggml_cuda_flash_attn_ext(ggml_backend_cuda_context & ctx, ggml_tensor * dst
          case BEST_FATTN_KERNEL_VEC:
              ggml_cuda_flash_attn_ext_vec(ctx, dst);
              break;
@@ -2116,12 +2279,12 @@ index 9515082..9ec38b4 100644
      return ggml_cuda_get_best_fattn_kernel(device, dst) != BEST_FATTN_KERNEL_NONE;
  }
 diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
-index 1fe1960..8868bba 100644
+index 5d131a0..ad960a9 100644
 --- a/ggml/src/ggml-cuda/fusion.cu
 +++ b/ggml/src/ggml-cuda/fusion.cu
-@@ -161,8 +161,10 @@ bool ggml_cuda_should_fuse_mul_mat_vec_q(const ggml_tensor * tensor) {
-     bool use_mul_mat_vec_q = ggml_cuda_should_use_mmvq(src0->type, cc, src1->ne[1]) && !bad_padding_clear &&
-                              (src1->type == GGML_TYPE_F32 || src1->type == GGML_TYPE_BF16) && dst->type == GGML_TYPE_F32;
+@@ -167,8 +167,10 @@ bool ggml_cuda_should_fuse_mul_mat_vec_q(const ggml_tensor * tensor) {
+                              (src1->type == GGML_TYPE_F32 || src1->type == GGML_TYPE_BF16) &&
+                              (dst->type  == GGML_TYPE_F32 || dst->type  == GGML_TYPE_BF16);
  
 -    // fusion is not universally faster on Pascal
 -    if (cc < GGML_CUDA_CC_VOLTA) {
@@ -2133,10 +2296,10 @@ index 1fe1960..8868bba 100644
      }
      //we only support fusion for ncols_dst = 1
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index eeb6d07..7f56efb 100644
+index d1e04ad..58419f4 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -3546,7 +3546,11 @@ static bool ggml_cuda_graph_set_enabled(ggml_backend_cuda_context * cuda_ctx, co
+@@ -2932,7 +2932,11 @@ static bool ggml_cuda_graph_set_enabled(ggml_backend_cuda_context * cuda_ctx, co
      ggml_cuda_graph * graph = cuda_ctx->cuda_graph(graph_key);
  
      if (graph->instances.empty()) {
@@ -2371,7 +2534,7 @@ index 0000000..57d174b
 +
 +} // namespace ggml_cuda_sm61
 diff --git a/ggml/src/ggml-cuda/mmq-config-pascal-dp4a.cuh b/ggml/src/ggml-cuda/mmq-config-pascal-dp4a.cuh
-index 8519944..34bcd41 100644
+index 24415dd..6ed38e8 100644
 --- a/ggml/src/ggml-cuda/mmq-config-pascal-dp4a.cuh
 +++ b/ggml/src/ggml-cuda/mmq-config-pascal-dp4a.cuh
 @@ -1,3 +1,5 @@
@@ -2380,38 +2543,62 @@ index 8519944..34bcd41 100644
  static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config_pascal_dp4a(ggml_type type, int J, bool fallback) {
      CASE(GGML_TYPE_Q1_0, 256, 2, 64,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
      CASE(GGML_TYPE_Q1_0, 256, 2, 64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
-@@ -23,13 +25,13 @@ static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_conf
-     CASE(GGML_TYPE_Q2_0, 256, 2, 64,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
-     CASE(GGML_TYPE_Q2_0, 256, 2, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+@@ -47,13 +49,13 @@ static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_conf
+     CASE(GGML_TYPE_TQ2_0, 256, 2, 64,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_TQ2_0, 256, 2, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
  
--    CASE(GGML_TYPE_Q4_0, 256, 2, 64,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
--    CASE(GGML_TYPE_Q4_0, 256, 2, 64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
-+    CASE(GGML_TYPE_Q4_0, 256, sm61 ? 3 : 2, 64,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
-+    CASE(GGML_TYPE_Q4_0, 256, sm61 ? 3 : 2, 64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
-     CASE(GGML_TYPE_Q4_0, 256, 2, 64,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
-     CASE(GGML_TYPE_Q4_0, 256, 2, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
--    CASE(GGML_TYPE_Q4_0, 256, 2, 64,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
--    CASE(GGML_TYPE_Q4_0, 256, 2, 64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
--    CASE(GGML_TYPE_Q4_0, 256, 2, 64,  24, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
-+    CASE(GGML_TYPE_Q4_0, 256, sm61 ? 3 : 2, 64,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
-+    CASE(GGML_TYPE_Q4_0, 256, sm61 ? 3 : 2, 64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
-+    CASE(GGML_TYPE_Q4_0, 256, sm61 ? 3 : 2, 64,  24, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
-     CASE(GGML_TYPE_Q4_0, 256, 2, 64,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
-     CASE(GGML_TYPE_Q4_0, 256, 2, 64,  40, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
-     CASE(GGML_TYPE_Q4_0, 256, 2, 64,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+-    CASE(GGML_TYPE_Q4_0, 256, 2, 64,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q4_0, MMQ_ITER_K, false, true);
+-    CASE(GGML_TYPE_Q4_0, 256, 2, 64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q4_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_Q4_0, 256, sm61 ? 3 : 2, 64,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q4_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_Q4_0, 256, sm61 ? 3 : 2, 64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q4_0, MMQ_ITER_K, false, true);
+     CASE(GGML_TYPE_Q4_0, 256, 2, 64,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q4_0, MMQ_ITER_K, false, true);
+     CASE(GGML_TYPE_Q4_0, 256, 2, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q4_0, MMQ_ITER_K, false, true);
+-    CASE(GGML_TYPE_Q4_0, 256, 2, 64,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q4_0, MMQ_ITER_K, false, false);
+-    CASE(GGML_TYPE_Q4_0, 256, 2, 64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q4_0, MMQ_ITER_K, false, false);
+-    CASE(GGML_TYPE_Q4_0, 256, 2, 64,  24, GGML_CUDA_MMQ_SRAM_LAYOUT_Q4_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_Q4_0, 256, sm61 ? 3 : 2, 64,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q4_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_Q4_0, 256, sm61 ? 3 : 2, 64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q4_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_Q4_0, 256, sm61 ? 3 : 2, 64,  24, GGML_CUDA_MMQ_SRAM_LAYOUT_Q4_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_Q4_0, 256, 2, 64,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q4_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_Q4_0, 256, 2, 64,  40, GGML_CUDA_MMQ_SRAM_LAYOUT_Q4_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_Q4_0, 256, 2, 64,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q4_0, MMQ_ITER_K, false, false);
+diff --git a/ggml/src/ggml-cuda/mmq-config.cuh b/ggml/src/ggml-cuda/mmq-config.cuh
+index 4b5de10..ba3d959 100644
+--- a/ggml/src/ggml-cuda/mmq-config.cuh
++++ b/ggml/src/ggml-cuda/mmq-config.cuh
+@@ -182,7 +182,9 @@ static constexpr __host__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config(const gg
+         return ggml_cuda_mmq_get_config_volta(type, J, fallback);
+     }
+     if (ggml_cuda_highest_compiled_arch(cc) >= GGML_CUDA_CC_DP4A) {
+-        return ggml_cuda_mmq_get_config_pascal_dp4a(type, J, fallback);
++        return ggml_cuda_highest_compiled_arch(cc) == GGML_CUDA_CC_DP4A
++            ? ggml_cuda_mmq_get_config_pascal_dp4a<true>(type, J, fallback)
++            : ggml_cuda_mmq_get_config_pascal_dp4a<false>(type, J, fallback);
+     }
+     return ggml_cuda_mmq_get_config_pascal_older(type, J, fallback);
+ }
+@@ -216,7 +218,7 @@ static constexpr __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config(ggml_t
+ #elif !defined(GGML_USE_MUSA) && __CUDA_ARCH__ >= GGML_CUDA_CC_VOLTA
+     return ggml_cuda_mmq_get_config_volta(type, J, fallback);
+ #elif !defined(GGML_USE_MUSA) && __CUDA_ARCH__ >= GGML_CUDA_CC_DP4A
+-    return ggml_cuda_mmq_get_config_pascal_dp4a(type, J, fallback);
++    return ggml_cuda_mmq_get_config_pascal_dp4a<__CUDA_ARCH__ == GGML_CUDA_CC_DP4A>(type, J, fallback);
+ #else
+     return ggml_cuda_mmq_get_config_pascal_older(type, J, fallback);
+ #endif // BLACKWELL_MMA_AVAILABLE
 diff --git a/ggml/src/ggml-cuda/mmq-few.cu b/ggml/src/ggml-cuda/mmq-few.cu
-index 3d94083..6c8f289 100644
+index edbe7db..03c87aa 100644
 --- a/ggml/src/ggml-cuda/mmq-few.cu
 +++ b/ggml/src/ggml-cuda/mmq-few.cu
-@@ -4,6 +4,7 @@
+@@ -10,6 +10,7 @@
  #include "mmvq.cuh"
  #include "quantize.cuh"
- #include "vecdotq.cuh"
+ #include "quantize-unpack.cuh"
 +#include "lop3-sm61.cuh"
  
  #include <type_traits>
  
-@@ -34,6 +35,7 @@ static constexpr __host__ __device__ int mmq_few_unit_size(const ggml_type type)
+@@ -40,6 +41,7 @@ static constexpr __host__ __device__ int mmq_few_unit_size(const ggml_type type)
          case GGML_TYPE_Q4_K:    return mmq_few_unit_size_of<GGML_TYPE_Q4_K>();
          case GGML_TYPE_Q5_K:    return mmq_few_unit_size_of<GGML_TYPE_Q5_K>();
          case GGML_TYPE_Q6_K:    return mmq_few_unit_size_of<GGML_TYPE_Q6_K>();
@@ -2419,7 +2606,7 @@ index 3d94083..6c8f289 100644
          case GGML_TYPE_IQ3_S:   return mmq_few_unit_size_of<GGML_TYPE_IQ3_S>();
          case GGML_TYPE_IQ4_NL:  return mmq_few_unit_size_of<GGML_TYPE_IQ4_NL>();
          case GGML_TYPE_IQ4_XS:  return mmq_few_unit_size_of<GGML_TYPE_IQ4_XS>();
-@@ -1456,6 +1458,633 @@ static void ggml_cuda_mul_mat_q_few_wmma(ggml_backend_cuda_context & ctx, const
+@@ -1500,6 +1502,633 @@ static void ggml_cuda_mul_mat_q_few_wmma(ggml_backend_cuda_context & ctx, const
      }
  }
  
@@ -3053,7 +3240,7 @@ index 3d94083..6c8f289 100644
  // NVFP4: whether src1 is 4-bit (the native FP4 MMA) or 8-bit.
  // 8-bit unless 4-bit is requested (GGML_CUDA_MMQ_PREC=q4 or by the graph): few-row batches are decode batches (one or more sequences,
  // draft tokens), whose precision should not depend on how many tokens are in the batch. 4-bit src1 changes the results much more.
-@@ -1483,6 +2112,12 @@ void ggml_cuda_mul_mat_q_few(ggml_backend_cuda_context & ctx, const ggml_tensor
+@@ -1527,6 +2156,12 @@ void ggml_cuda_mul_mat_q_few(ggml_backend_cuda_context & ctx, const ggml_tensor
          return;
      }
  
@@ -3066,7 +3253,7 @@ index 3d94083..6c8f289 100644
      // fusion: only the scale of an NVFP4 or F8_E4M3 src0
      const ggml_tensor * x_scale = fusion ? fusion->x_scale : nullptr;
      GGML_ASSERT(!fusion || (!ids && (src0->type == GGML_TYPE_NVFP4 || src0->type == GGML_TYPE_F8_E4M3) &&
-@@ -1592,6 +2227,23 @@ static int ggml_cuda_mmq_few_min_ncols(const ggml_type type, const int cc, const
+@@ -1642,6 +2277,23 @@ static int ggml_cuda_mmq_few_min_ncols(const ggml_type type, const int cc, const
      if (mmq_few_use_wmma(cc)) {
          return has_ids || !mmq_few_wmma_supported(type) || ne00 < 8*QK_K ? 0 : mmq_few_wmma_ncols_range(type, cc).x;
      }
@@ -3090,7 +3277,7 @@ index 3d94083..6c8f289 100644
  
      // NVIDIA Ampere to Blackwell
      if (!ampere_mma_available(cc) || cc >= GGML_CUDA_CC_RUBIN) {
-@@ -1686,6 +2338,15 @@ bool ggml_cuda_should_use_mmq_few(const ggml_tensor * src0, const ggml_tensor *
+@@ -1746,6 +2398,15 @@ bool ggml_cuda_should_use_mmq_few(const ggml_tensor * src0, const ggml_tensor *
          const int x_alignment = mmq_few_unaligned(src0->type, 1) ? 2 : 16;
          return ggml_cuda_is_aligned(src0, x_alignment) && ggml_cuda_is_aligned(src1, 16);
      }
@@ -3107,34 +3294,18 @@ index 3d94083..6c8f289 100644
      const int ncg          = ids ? 1 : mmq_few_ncg(ncols);
      const int nmt          = ids ? 1 : mmq_few_nmt(src0->type, ncg, src0->ne[1], fp4);
 diff --git a/ggml/src/ggml-cuda/mmq-load-tiles.cuh b/ggml/src/ggml-cuda/mmq-load-tiles.cuh
-index 9a5a6a4..643aaef 100644
+index 30f0850..7a57b4e 100644
 --- a/ggml/src/ggml-cuda/mmq-load-tiles.cuh
 +++ b/ggml/src/ggml-cuda/mmq-load-tiles.cuh
-@@ -1,6 +1,7 @@
- #pragma once
+@@ -5,6 +5,7 @@
  
- #include "vecdotq.cuh"
+ #include "mmq-config.cuh"
+ #include "quantize-unpack.cuh"
 +#include "lop3-sm61.cuh"
  
- #include "mmq.cuh"
- 
-@@ -631,9 +632,15 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
- 
- // The 6-bit scales 4*ksc .. 4*ksc + 3 of a q3_K block, minus 32, as int8.
- static __device__ __forceinline__ int unpack_scales_q3_K(const uint8_t * scales, const int ksc) {
-+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == 610
-+    const uint32_t sc_low  = static_cast<uint32_t>(get_int_b2(scales, ksc % 2)) >> (4 * (ksc / 2));
-+    const uint32_t sc_high = (static_cast<uint32_t>(get_int_b2(scales, 2)) >> (2 * ksc)) << 4;
-+    return ggml_cuda_sm61::sm61_q6_k_s8x4(sc_low, sc_high);
-+#else
-     const int sc_low  = (get_int_b2(scales, ksc % 2) >> (4 * (ksc / 2))) & 0x0F0F0F0F;
-     const int sc_high = ((get_int_b2(scales, 2) >> (2 * ksc)) << 4) & 0x30303030;
-     return __vsub4(sc_low | sc_high, 0x20202020);
-+#endif
- }
- 
- template <ggml_type type, int J, bool fallback> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q3_K(
-@@ -1374,6 +1381,12 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
+ // Fused gate/up/GLU: the weight tile alternates chunks of this many up and gate rows, so rows r and r + 8 of an MMA tile (same thread) pair up.
+ static constexpr int GGML_CUDA_MMQ_FUSION_ROWS = 8;
+@@ -1323,6 +1324,12 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
  #pragma unroll
          for (int l = 0; l < QR3_XXS; ++l) {
              const int2 grid_pos = make_int2(iq3xxs_grid[q3[2*l+0]], iq3xxs_grid[q3[2*l+1]]);
@@ -3147,15 +3318,15 @@ index 9a5a6a4..643aaef 100644
              const uint32_t signs = unpack_ksigns(aux32 >> (7*l));
  
              const int signs0 = __vcmpne4(signs & 0x08040201, 0);
-@@ -1381,6 +1394,7 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
+@@ -1330,6 +1337,7 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
  
              const int signs1 = __vcmpne4(signs & 0x80402010, 0);
              const int grid_h = __vsub4(grid_pos.y ^ signs1, signs1);
 +#endif
  
- #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
              x_qs[i*sram_stride + 8*kqsx + (2*l + 0)] = grid_l;
-@@ -1447,11 +1461,17 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
+             x_qs[i*sram_stride + 8*kqsx + (2*l + 1)] = grid_h;
+@@ -1382,11 +1390,17 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
                  iq3s_grid[qs[2*l+0] | ((qh << (8 - 2*l)) & 0x100)],
                  iq3s_grid[qs[2*l+1] | ((qh << (7 - 2*l)) & 0x100)]);
  
@@ -3171,22 +3342,22 @@ index 9a5a6a4..643aaef 100644
              const int grid_h = __vsub4(grid_pos.y ^ signs1, signs1);
 +#endif
  
- #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
              x_qs[i*sram_stride + 8*kqsx + (2*l+0)] = grid_l;
+             x_qs[i*sram_stride + 8*kqsx + (2*l+1)] = grid_h;
 diff --git a/ggml/src/ggml-cuda/mmq-vec-dot.cuh b/ggml/src/ggml-cuda/mmq-vec-dot.cuh
-index a75dd04..8f1e8c9 100644
+index 8389a55..307acaa 100644
 --- a/ggml/src/ggml-cuda/mmq-vec-dot.cuh
 +++ b/ggml/src/ggml-cuda/mmq-vec-dot.cuh
-@@ -19,6 +19,86 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
+@@ -21,6 +21,86 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
      const int   * y_qs = (const int   *) y + 4;
      const half2 * y_ds = (const half2 *) y;
  
 +#if defined(__CUDA_ARCH__) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
 +    constexpr int NI = I / warp_size;
 +    constexpr int NJ = J / nwarps;
-+    static_assert(VDR_Q4_0_Q8_1_MMQ == 4, "bad VDR_Q4_0_Q8_1_MMQ");
++    static_assert(QI8_1 == 8, "bad QI8_1");
 +
-+    for (int k01 = 0; k01 < MMQ_TILE_NE_K; k01 += QR4_0*VDR_Q4_0_Q8_1_MMQ) {
++    for (int k01 = 0; k01 < MMQ_TILE_NE_K; k01 += QI8_1) {
 +        const int k0   = k00 + k01;
 +        const int kyqs = QI8_1 * ((k01/2) / (QI8_1/2)) + (k01/2) % (QI8_1/2);
 +
@@ -3198,14 +3369,14 @@ index a75dd04..8f1e8c9 100644
 +#pragma unroll
 +            for (int ib = 0; ib < NI; ++ib) {
 +                const int i = ib * warp_size + threadIdx.x;
-+                const int * xq = &x_qs[i*(MMQ_TILE_NE_K + 1) + k0/QR4_0];
++                const int * xq = &x_qs[i*sram_stride + k0/QR4_0];
 +#pragma unroll
 +                for (int k = 0; k < 4; ++k) {
 +                    const int v = xq[k];
 +                    v0[ib][k] = (v >> 0) & 0x0F0F0F0F;
 +                    v1[ib][k] = (v >> 4) & 0x0F0F0F0F;
 +                }
-+                d4[ib] = x_df[i*(MMQ_TILE_NE_K/QI4_0) + i/QI4_0 + k0/(QR4_0*QI4_0)];
++                d4[ib] = x_df[i*sram_stride + k0/(QR4_0*QI4_0)];
 +            }
 +
 +#pragma unroll
@@ -3246,7 +3417,7 @@ index a75dd04..8f1e8c9 100644
 +#pragma unroll
 +                for (int ib = 0; ib < NI; ++ib) {
 +                    const int i = ib * warp_size + threadIdx.x;
-+                    const int * xq = &x_qs[i*(MMQ_TILE_NE_K + 1) + k0/QR4_0];
++                    const int * xq = &x_qs[i*sram_stride + k0/QR4_0];
 +                    int sumi = 0;
 +#pragma unroll
 +                    for (int k = 0; k < 4; ++k) {
@@ -3254,7 +3425,7 @@ index a75dd04..8f1e8c9 100644
 +                        sumi = ggml_cuda_dp4a((v >> 0) & 0x0F0F0F0F, tmp0[k], sumi);
 +                        sumi = ggml_cuda_dp4a((v >> 4) & 0x0F0F0F0F, tmp1[k], sumi);
 +                    }
-+                    const float d4 = x_df[i*(MMQ_TILE_NE_K/QI4_0) + i/QI4_0 + k0/(QR4_0*QI4_0)];
++                    const float d4 = x_df[i*sram_stride + k0/(QR4_0*QI4_0)];
 +                    sum[j0_idx * NI + ib] += d4 * (sumi * ds8f.x - ds8y);
 +                }
 +            }
@@ -3262,22 +3433,22 @@ index a75dd04..8f1e8c9 100644
 +    }
 +#else
  // #pragma unroll
-     for (int k01 = 0; k01 < MMQ_TILE_NE_K; k01 += QR4_0*VDR_Q4_0_Q8_1_MMQ) {
+     for (int k01 = 0; k01 < MMQ_TILE_NE_K; k01 += QI8_1) {
          const int k0 = k00 + k01;
-@@ -55,6 +135,7 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
+@@ -64,6 +144,7 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
              }
          }
      }
 +#endif
  }
  
- template <ggml_type type, int J, bool fallback> static __device__ __forceinline__ void ggml_cuda_mmq_vec_dot_q4_1_q8_1_dp4a(
+ template <ggml_type type, int J, bool fallback> static __device__ __forceinline__ void ggml_cuda_mmq_vec_dot_q4_1_q8_1(
 diff --git a/ggml/src/ggml-cuda/mmq.cu b/ggml/src/ggml-cuda/mmq.cu
-index e7ba229..fcad803 100644
+index ee3de2a..2cb7330 100644
 --- a/ggml/src/ggml-cuda/mmq.cu
 +++ b/ggml/src/ggml-cuda/mmq.cu
-@@ -5,6 +5,40 @@
- 
+@@ -7,6 +7,40 @@
+ #include <climits>
  #include <cstdint>
  
 +// Keep the original packed column offsets. Each non-empty descriptor is assigned
@@ -3317,7 +3488,7 @@ index e7ba229..fcad803 100644
  static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream, const ggml_prec prec_src1) {
      switch (args.type_x) {
          case GGML_TYPE_Q1_0:
-@@ -251,6 +285,12 @@ void ggml_cuda_mul_mat_q(
+@@ -259,6 +293,12 @@ void ggml_cuda_mul_mat_q(
  
      int J_best        = 0;
      int nthreads_best = 0;
@@ -3330,10 +3501,11 @@ index e7ba229..fcad803 100644
      {
          int64_t ncols_opt = ne11;
          if (ids) {
-@@ -259,6 +299,15 @@ void ggml_cuda_mul_mat_q(
+@@ -267,7 +307,15 @@ void ggml_cuda_mul_mat_q(
  
              // Each expert only sees ne12*n_expert_used/ne02 tokens on average.
              ncols_opt = (ne12*n_expert_used + ne02 - 1) / ne02;
+-            if (cc == GGML_CUDA_CC_BLACKWELL && !fallback && ncols_opt <= 16 &&
 +            // Under skewed MoE routing on sm_61, widening J by ~1.5x avoids splitting hot experts across two tiles
 +            // (which double-reads expert weights from DRAM) when K is deep enough to be weight-bandwidth bound.
 +            if (group_tiles) {
@@ -3342,11 +3514,11 @@ index e7ba229..fcad803 100644
 +                    ggml_cuda_highest_compiled_arch(cc) == GGML_CUDA_CC_DP4A &&
 +                    ne02 >= 32 && ne00 >= 1408 && ncols_opt >= 8) {
 +                ncols_opt = std::min<int64_t>(ne12, (ncols_opt * 3 + 1) / 2);
-+            }
-         }
- 
-         J_best = ggml_cuda_mmq_get_J_best(src0->type, ncols_opt, fallback, cc, smpbo, prec_src1, &nthreads_best);
-@@ -394,6 +443,19 @@ void ggml_cuda_mul_mat_q(
++            } else if (cc == GGML_CUDA_CC_BLACKWELL && !fallback && ncols_opt <= 16 &&
+                     (src0->type == GGML_TYPE_Q4_K || src0->type == GGML_TYPE_Q5_K)) {
+                 ncols_opt = ncols_opt <= 8 ? 16 : 32;
+             }
+@@ -406,6 +454,19 @@ void ggml_cuda_mul_mat_q(
          ne03, ne13, s03, s13, s3,
          ntj, J_best, fusion_device};
  
@@ -3367,30 +3539,10 @@ index e7ba229..fcad803 100644
  }
  
 diff --git a/ggml/src/ggml-cuda/mmq.cuh b/ggml/src/ggml-cuda/mmq.cuh
-index 009ac67..1a5e871 100644
+index 9ab2cec..d4cb555 100644
 --- a/ggml/src/ggml-cuda/mmq.cuh
 +++ b/ggml/src/ggml-cuda/mmq.cuh
-@@ -263,7 +263,9 @@ static __host__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config(const ggml_type ty
-         return ggml_cuda_mmq_get_config_ampere(type, J, fallback);
-     }
-     if (ggml_cuda_highest_compiled_arch(cc) >= GGML_CUDA_CC_DP4A) {
--        return ggml_cuda_mmq_get_config_pascal_dp4a(type, J, fallback);
-+        return ggml_cuda_highest_compiled_arch(cc) == GGML_CUDA_CC_DP4A
-+            ? ggml_cuda_mmq_get_config_pascal_dp4a<true>(type, J, fallback)
-+            : ggml_cuda_mmq_get_config_pascal_dp4a<false>(type, J, fallback);
-     }
-     return ggml_cuda_mmq_get_config_pascal_older(type, J, fallback);
- }
-@@ -295,7 +297,7 @@ static constexpr __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config(ggml_t
- #elif !defined(GGML_USE_MUSA) && __CUDA_ARCH__ >= GGML_CUDA_CC_VOLTA
-     return ggml_cuda_mmq_get_config_ampere(type, J, fallback);
- #elif !defined(GGML_USE_MUSA) && __CUDA_ARCH__ >= GGML_CUDA_CC_DP4A
--    return ggml_cuda_mmq_get_config_pascal_dp4a(type, J, fallback);
-+    return ggml_cuda_mmq_get_config_pascal_dp4a<__CUDA_ARCH__ == GGML_CUDA_CC_DP4A>(type, J, fallback);
- #else
-     return ggml_cuda_mmq_get_config_pascal_older(type, J, fallback);
- #endif // BLACKWELL_MMA_AVAILABLE
-@@ -972,25 +974,80 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
+@@ -264,34 +264,90 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
      float sum[J*I / (nwarps*warp_size)] = {0.0f};
  
      constexpr int sz = sizeof(block_q8_1_mmq) / sizeof(int);
@@ -3409,8 +3561,7 @@ index 009ac67..1a5e871 100644
 +#if defined(__CUDA_ARCH__) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
 +            const int4 * by0_v4 = (const int4 *) by0;
 +            int4 * tile_y_v4    = (int4 *) tile_y;
- #pragma unroll
--            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += nwarps * warp_size) {
++#pragma unroll
 +            for (int l0 = 0; l0 < y_total_v4; l0 += nthreads_y) {
 +                const int l = l0 + threadIdx.y*warp_size + threadIdx.x;
 +                if (l0 + nthreads_y <= y_total_v4 || l < y_total_v4) {
@@ -3418,7 +3569,8 @@ index 009ac67..1a5e871 100644
 +                }
 +            }
 +#else
-+#pragma unroll
+ #pragma unroll
+-            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += nwarps * warp_size) {
 +            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += nthreads_y) {
                  int l = l0 + threadIdx.y*warp_size + threadIdx.x;
  
@@ -3472,7 +3624,10 @@ index 009ac67..1a5e871 100644
          {
              const int * by0 = y + ncols_y * ((kb0 * qk / ne_block) * sz + sz);
  #pragma unroll
-@@ -1000,6 +1057,7 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
+-            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += nwarps * warp_size) {
++            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += nthreads_y) {
+                 int l = l0 + threadIdx.y*warp_size + threadIdx.x;
+ 
                  tile_y[l] = by0[l];
              }
          }
@@ -3480,7 +3635,7 @@ index 009ac67..1a5e871 100644
  
          __syncthreads();
  
-@@ -1114,14 +1172,14 @@ static __global__ void mul_mat_q(
+@@ -422,14 +478,14 @@ static __global__ void mul_mat_q(
          const uint2 tmp2 = fast_div_modulo(blockIdx.z, nchannels_y);
          const int wt = tmp2.x;
          int       zt = tmp2.y;
@@ -3497,7 +3652,7 @@ index 009ac67..1a5e871 100644
  
          // Defaults for regular matrix multiplication:
          int col_low        = jt*J;
-@@ -1525,7 +1583,10 @@ static void launch_mul_mat_q(ggml_backend_cuda_context & ctx, const mmq_args & a
+@@ -817,7 +873,10 @@ static void launch_mul_mat_q_impl(ggml_backend_cuda_context & ctx, const mmq_arg
      // Therefore the row tiles are innermost for MoE. The column-innermost order is kept for dense multiplication.
      const bool rows_innermost = args.ids_dst != nullptr;
  #else
@@ -3510,10 +3665,10 @@ index 009ac67..1a5e871 100644
      const dim3 block_nums_xy_tiling = rows_innermost ? dim3(nti, args.ntj, ntzw) : dim3(args.ntj, nti, ntzw);
  
 diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
-index b5ad3f5..b785b04 100644
+index 1c40c7e..23b7ff8 100644
 --- a/ggml/src/ggml-cuda/mmvq.cu
 +++ b/ggml/src/ggml-cuda/mmvq.cu
-@@ -671,6 +671,9 @@ static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int
+@@ -707,6 +707,9 @@ static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int
      if (table_id == MMVQ_PARAMETERS_GENERIC || table_id == MMVQ_PARAMETERS_PASCAL_DP4A || table_id == MMVQ_PARAMETERS_GCN || table_id == MMVQ_PARAMETERS_TURING || table_id == MMVQ_PARAMETERS_GB10 || table_id == MMVQ_PARAMETERS_RDNA1) {
          switch (ncols_dst) {
              case 1:
@@ -3523,7 +3678,7 @@ index b5ad3f5..b785b04 100644
                  if (small_k) {
                      return nwarps;
                  }
-@@ -679,6 +682,10 @@ static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int
+@@ -718,6 +721,10 @@ static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int
                  }
                  return (table_id == MMVQ_PARAMETERS_GENERIC || table_id == MMVQ_PARAMETERS_PASCAL_DP4A || table_id == MMVQ_PARAMETERS_RDNA1) && mmvq_two_rows_ncols1(type) ? 2 : 1;
              case 2:
@@ -3534,22 +3689,16 @@ index b5ad3f5..b785b04 100644
              case 3:
              case 4:
              case 5:
-@@ -728,11 +735,12 @@ static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int
-     return 1;
- }
+@@ -784,7 +791,7 @@ static __device__ __forceinline__ const mmvq_group_args & mmvq_group(const mmvq_
  
--template <ggml_type type, int ncols_dst, bool has_fusion, bool small_k = false, bool halve_iters = false>
-+template <ggml_type type, int ncols_dst, bool has_fusion, bool small_k = false, bool halve_iters = false, bool full_rows = false>
+ // The type of dst is a runtime value: as a template parameter it would double the number of compiled kernels.
+ // For a group launch, group holds the mmvq_group_args (one weight type, 2D src1, F32 dst, no fusion, ids, channels or samples), otherwise it is empty.
+-template <ggml_type type, int ncols_dst, bool has_fusion, bool small_k = false, bool halve_iters = false, typename... group_t>
++template <ggml_type type, int ncols_dst, bool has_fusion, bool small_k = false, bool halve_iters = false, bool full_rows = false, typename... group_t>
  __launch_bounds__(calc_nwarps(type, ncols_dst, get_device_table_id(), small_k, halve_iters)*ggml_cuda_get_physical_warp_size(), 1)
  static __global__ void mul_mat_vec_q(
-         const void * vx_ptr, const void * vy_ptr, const int32_t * ids_ptr, const ggml_cuda_mm_fusion_args_device fusion, float * dst_ptr,
--        const uint32_t ncols_x, const uint3 nchannels_y, const uint32_t stride_row_x, const uint32_t stride_col_y,
-+        const uint32_t ncols_x, const uint3 nchannels_y, const uint32_t nrows_x,
-+        const uint32_t stride_row_x, const uint32_t stride_col_y,
-         uint32_t stride_col_dst, const uint3 channel_ratio, const uint32_t stride_channel_x,
-         const uint32_t stride_channel_y, const uint32_t stride_channel_dst, const uint3 sample_ratio,
-         const uint32_t stride_sample_x, const uint32_t stride_sample_y, const uint32_t stride_sample_dst,
-@@ -748,6 +756,7 @@ static __global__ void mul_mat_vec_q(
+         const void * vx_ptr, const void * vy_ptr, const int32_t * ids_ptr, const ggml_cuda_mm_fusion_args_device fusion, void * dst_ptr,
+@@ -814,6 +821,7 @@ static __global__ void mul_mat_vec_q(
      constexpr mmvq_parameter_table_id table_id = get_device_table_id();
      constexpr int nwarps = calc_nwarps(type, ncols_dst, table_id, small_k, halve_iters);
      constexpr int rows_per_cuda_block = calc_rows_per_block(type, ncols_dst, table_id, small_k, nwarps);
@@ -3557,251 +3706,141 @@ index b5ad3f5..b785b04 100644
      constexpr int warp_size = ggml_cuda_get_physical_warp_size();
  
      constexpr vec_dot_q_cuda_t vec_dot_q_cuda = get_vec_dot_q_cuda(type);
-@@ -775,7 +784,7 @@ static __global__ void mul_mat_vec_q(
+@@ -868,7 +876,7 @@ static __global__ void mul_mat_vec_q(
          const int32_t id = shared_expert ? 0 : ids[channel_dst];
          if (id < 0) {
              // a negative id skips the expert, its rows of the result are zero
--            if (threadIdx.y == 0 && threadIdx.x < rows_per_cuda_block && (rows_per_cuda_block == 1 || uint32_t(row0 + threadIdx.x) < stride_col_dst)) {
-+            if (threadIdx.y == 0 && threadIdx.x < rows_per_cuda_block && (full_rows || rows_per_cuda_block == 1 || uint32_t(row0 + threadIdx.x) < nrows_x)) {
-                 dst[sample_dst*stride_sample_dst + channel_dst*stride_channel_dst + row0 + threadIdx.x] = 0.0f;
-             }
-             return;
-@@ -830,7 +839,7 @@ static __global__ void mul_mat_vec_q(
+-            if (threadIdx.y == 0 && threadIdx.x < rows_per_cuda_block && (rows_per_cuda_block == 1 || uint32_t(row0 + threadIdx.x) < nrows_dst)) {
++            if (threadIdx.y == 0 && threadIdx.x < rows_per_cuda_block && (full_rows || rows_per_cuda_block == 1 || uint32_t(row0) + threadIdx.x < nrows_dst)) {
+                 const int64_t i_dst = sample_dst*stride_sample_dst + channel_dst*stride_channel_dst + row0 + threadIdx.x;
+                 switch (type_dst) {
+                     case GGML_TYPE_F32:
+@@ -938,7 +946,7 @@ static __global__ void mul_mat_vec_q(
          // 2. load only on threads that won't die after partial sum calculation
          const uint32_t channel_bias = ids ? channel_x : channel_dst;
          if (threadIdx.x < rows_per_cuda_block && threadIdx.y == 0 &&
--            (rows_per_cuda_block == 1 || uint32_t(row0 + threadIdx.x) < stride_col_dst)) {
-+            (full_rows || rows_per_cuda_block == 1 || uint32_t(row0 + threadIdx.x) < nrows_x)) {
+-            (rows_per_cuda_block == 1 || uint32_t(row0 + threadIdx.x) < nrows_dst)) {
++            (full_rows || rows_per_cuda_block == 1 || uint32_t(row0) + threadIdx.x < nrows_dst)) {
              if (use_bias) {
-                 x_bias = x_bias + sample_dst * stride_sample_dst + channel_bias * stride_channel_dst + row0;
- #pragma unroll
-@@ -863,47 +872,65 @@ static __global__ void mul_mat_vec_q(
+                 // an F32 bias, or a BF16 one of a BF16 result
+                 if (fusion.x_bias_type == GGML_TYPE_BF16) {
+@@ -979,6 +987,8 @@ static __global__ void mul_mat_vec_q(
+ 
      const block_q8_1 * y = ((const block_q8_1 *) vy) + sample_y*stride_sample_y + channel_y*stride_channel_y;
      const int kbx_offset = sample_x*stride_sample_x + channel_x*stride_channel_x + row0*stride_row_x;
++    // Clamp tail lanes past nrows_dst to row0 (guaranteed valid by grid launch); store guards discard them.
++    [[maybe_unused]] const uint32_t max_row = nrows_dst - uint32_t(row0) - 1;
  
--    for (int kbx = tid / (qi/vdr); kbx < blocks_per_row_x; kbx += blocks_per_iter) {
--        const int kby = kbx * (qk/QK8_1); // y block index that aligns with kbx
-+    // Dispatch once per block. Full tiles have no row predicates in the K loop.
-+    const auto accumulate = [&](auto tail) {
-+        for (int kbx = tid / (qi/vdr); kbx < blocks_per_row_x; kbx += blocks_per_iter) {
-+            const int kby = kbx * (qk/QK8_1); // y block index that aligns with kbx
- 
--        // x block quant index when casting the quants to int
--        const int kqs = vdr * (tid % (qi/vdr));
-+            // x block quant index when casting the quants to int
-+            const int kqs = vdr * (tid % (qi/vdr));
- 
- #if __CUDA_ARCH__ == GGML_CUDA_CC_GB10
--        // start the next iterations' weight loads early
--        if constexpr (mmvq_should_prefetch(type)) {
--            // loop iterations, not blocks; q3_K and q6_K keep the distance in blocks they had with vdr 1
--            constexpr int pf_dist = type == GGML_TYPE_Q3_K || type == GGML_TYPE_Q6_K ? 1 : 2;
--            const int kbx_pf = kbx + pf_dist*blocks_per_iter;
--            if (kbx_pf < blocks_per_row_x) {
-+            // start the next iterations' weight loads early
-+            if constexpr (mmvq_should_prefetch(type)) {
-+                // loop iterations, not blocks; q3_K and q6_K keep the distance in blocks they had with vdr 1
-+                constexpr int pf_dist = type == GGML_TYPE_Q3_K || type == GGML_TYPE_Q6_K ? 1 : 2;
-+                const int kbx_pf = kbx + pf_dist*blocks_per_iter;
-+                if (kbx_pf < blocks_per_row_x) {
+     for (int kbx = tid / (qi/vdr); kbx < blocks_per_row_x; kbx += blocks_per_iter) {
+         const int kby = kbx * (qk/QK8_1); // y block index that aligns with kbx
+@@ -995,7 +1005,8 @@ static __global__ void mul_mat_vec_q(
+             if (kbx_pf < blocks_per_row_x) {
  #pragma unroll
--                for (int i = 0; i < rows_per_cuda_block; ++i) {
+                 for (int i = 0; i < rows_per_cuda_block; ++i) {
 -                    const size_t off = (size_t)(kbx_offset + i*stride_row_x + kbx_pf) * ggml_cuda_type_traits<type>::bs;
--                    ggml_cuda_prefetch_l2((const char *) vx + off);
--                    if constexpr (has_fusion) {
--                        if (use_gate) {
--                            ggml_cuda_prefetch_l2((const char *) vgate + off);
-+                    for (int i = 0; i < rows_per_cuda_block; ++i) {
-+                        if constexpr (decltype(tail)::value) {
-+                            if (uint32_t(row0 + i) >= nrows_x) {
-+                                continue;
-+                            }
-+                        }
-+                        const size_t off = (size_t)(kbx_offset + i*stride_row_x + kbx_pf) * ggml_cuda_type_traits<type>::bs;
-+                        ggml_cuda_prefetch_l2((const char *) vx + off);
-+                        if constexpr (has_fusion) {
-+                            if (use_gate) {
-+                                ggml_cuda_prefetch_l2((const char *) vgate + off);
-+                            }
-                         }
-                     }
-                 }
-             }
--        }
- #endif
- 
++                    const uint32_t row_i = (full_rows || rows_per_cuda_block == 1) ? uint32_t(i) : (uint32_t(i) <= max_row ? uint32_t(i) : 0);
++                    const size_t off = (size_t)(kbx_offset + row_i*stride_row_x + kbx_pf) * ggml_cuda_type_traits<type>::bs;
+                     ggml_cuda_prefetch_l2((const char *) vx + off);
+                     if constexpr (has_fusion) {
+                         if (use_gate) {
+@@ -1011,12 +1022,13 @@ static __global__ void mul_mat_vec_q(
+         for (int j = 0; j < ncols_dst; ++j) {
  #pragma unroll
--        for (int j = 0; j < ncols_dst; ++j) {
-+            for (int j = 0; j < ncols_dst; ++j) {
- #pragma unroll
--            for (int i = 0; i < rows_per_cuda_block; ++i) {
--                tmp[j][i] += vec_dot_q_cuda(
--                    vx, &y[j*stride_col_y + kby], kbx_offset + i*stride_row_x + kbx, kqs);
--                if constexpr (has_fusion) {
--                    if (use_gate) {
--                        tmp_gate[j][i] += vec_dot_q_cuda(
+             for (int i = 0; i < rows_per_cuda_block; ++i) {
++                const uint32_t row_i = (full_rows || rows_per_cuda_block == 1) ? uint32_t(i) : (uint32_t(i) <= max_row ? uint32_t(i) : 0);
+                 tmp[j][i] += vec_dot_q_cuda(
+-                    vx, &y[j*stride_col_y + kby], (is_group ? row_offset[i] : kbx_offset + i*stride_row_x) + kbx, kqs);
++                    vx, &y[j*stride_col_y + kby], (is_group ? row_offset[i] : kbx_offset + row_i*stride_row_x) + kbx, kqs);
+                 if constexpr (has_fusion && !small_k) {
+                     if (use_gate) {
+                         tmp_gate[j][i] += vec_dot_q_cuda(
 -                            vgate, &y[j*stride_col_y + kby], kbx_offset + i*stride_row_x + kbx, kqs);
-+                for (int i = 0; i < rows_per_cuda_block; ++i) {
-+                    if constexpr (decltype(tail)::value) {
-+                        if (uint32_t(row0 + i) >= nrows_x) {
-+                            continue;
-+                        }
-+                    }
-+                    tmp[j][i] += vec_dot_q_cuda(
-+                        vx, &y[j*stride_col_y + kby], kbx_offset + i*stride_row_x + kbx, kqs);
-+                    if constexpr (has_fusion) {
-+                        if (use_gate) {
-+                            tmp_gate[j][i] += vec_dot_q_cuda(
-+                                vgate, &y[j*stride_col_y + kby], kbx_offset + i*stride_row_x + kbx, kqs);
-+                        }
++                            vgate, &y[j*stride_col_y + kby], kbx_offset + row_i*stride_row_x + kbx, kqs);
                      }
                  }
              }
-         }
-+    };
-+    if (full_rows || rows_per_cuda_block == 1 || uint32_t(row0 + rows_per_cuda_block) <= nrows_x) {
-+        accumulate(std::false_type{});
-+    } else {
-+        accumulate(std::true_type{});
-     }
- 
-     __shared__ float tmp_shared[nwarps-1 > 0 ? nwarps-1 : 1][ncols_dst][rows_per_cuda_block][warp_size];
-@@ -952,7 +979,7 @@ static __global__ void mul_mat_vec_q(
+@@ -1033,8 +1045,9 @@ static __global__ void mul_mat_vec_q(
+                 for (int j = 0; j < ncols_dst; ++j) {
+ #pragma unroll
+                     for (int i = 0; i < rows_per_cuda_block; ++i) {
++                        const uint32_t row_i = (full_rows || rows_per_cuda_block == 1) ? uint32_t(i) : (uint32_t(i) <= max_row ? uint32_t(i) : 0);
+                         tmp_gate[j][i] += vec_dot_q_cuda(
+-                            vgate, &y[j*stride_col_y + kby], kbx_offset + i*stride_row_x + kbx, kqs);
++                            vgate, &y[j*stride_col_y + kby], kbx_offset + row_i*stride_row_x + kbx, kqs);
+                     }
                  }
              }
+@@ -1089,7 +1102,7 @@ static __global__ void mul_mat_vec_q(
+                     }
+                 }
  
--            if (threadIdx.x == i && (rows_per_cuda_block == 1 || uint32_t(row0 + i) < stride_col_dst)) {
-+            if (threadIdx.x == i && (full_rows || rows_per_cuda_block == 1 || uint32_t(row0 + i) < nrows_x)) {
-                 float result = tmp[j][i];
-                 if constexpr (has_fusion) {
-                     if constexpr (type == GGML_TYPE_NVFP4) {
-@@ -1001,7 +1028,7 @@ static __global__ void mul_mat_vec_q(
- // Grid: (ceil(nrows_x / c_rows_per_block), nchannels_dst)
+-                if (threadIdx.x == uint32_t(i) && (rows_per_cuda_block == 1 || uint32_t(row0 + i) < nrows_dst)) {
++                if (threadIdx.x == uint32_t(i) && (full_rows || rows_per_cuda_block == 1 || uint32_t(row0) + i < nrows_dst)) {
+                     float result = tmp[j][i];
+                     if constexpr (has_fusion) {
+                         if constexpr (type == GGML_TYPE_NVFP4) {
+@@ -1150,7 +1163,7 @@ static __global__ void mul_mat_vec_q(
  // Block: (warp_size, ncols_dst) - each warp handles one token independently.
  // No shared memory reduction needed since each warp works alone.
--template <ggml_type type, int c_rows_per_block, bool has_fusion = false>
-+template <ggml_type type, int c_rows_per_block, bool has_fusion = false, bool full_rows = false>
+ // This kernel has few compiled configurations, so the type of dst is a template parameter.
+-template <ggml_type type, int c_rows_per_block, bool has_fusion, ggml_type type_dst>
++template <ggml_type type, int c_rows_per_block, bool has_fusion, ggml_type type_dst, bool full_rows = false>
  __launch_bounds__(get_mmvq_mmid_max_batch_for_device<type>()*ggml_cuda_get_physical_warp_size(), 1)
  static __global__ void mul_mat_vec_q_moe(
          const void * vx_ptr, const void * vy_ptr, const int32_t * ids_ptr, const ggml_cuda_mm_fusion_args_device fusion,
-@@ -1067,7 +1094,7 @@ static __global__ void mul_mat_vec_q_moe(
+@@ -1218,7 +1231,7 @@ static __global__ void mul_mat_vec_q_moe(
      const int32_t id = shared_expert ? 0 : ids[channel_dst + token_idx * ids_stride];
      if (id < 0) {
          // a negative id skips the expert, its rows of the result are zero
 -        if (threadIdx.x < c_rows_per_block && (c_rows_per_block == 1 || uint32_t(row0 + threadIdx.x) < nrows_x)) {
-+        if (threadIdx.x < c_rows_per_block && (full_rows || c_rows_per_block == 1 || uint32_t(row0 + threadIdx.x) < nrows_x)) {
-             dst[channel_dst*stride_channel_dst + token_idx*stride_col_dst + row0 + threadIdx.x] = 0.0f;
++        if (threadIdx.x < c_rows_per_block && (full_rows || c_rows_per_block == 1 || uint32_t(row0) + threadIdx.x < nrows_x)) {
+             dst[channel_dst*stride_channel_dst + token_idx*stride_col_dst + row0 + threadIdx.x] = ggml_cuda_cast<dst_t>(0.0f);
          }
          return;
-@@ -1082,19 +1109,32 @@ static __global__ void mul_mat_vec_q_moe(
-     float tmp[c_rows_per_block] = {0.0f};
-     float tmp_gate[c_rows_per_block] = {0.0f};
+@@ -1228,6 +1241,8 @@ static __global__ void mul_mat_vec_q_moe(
  
--    for (int kbx = threadIdx.x / (qi/vdr); kbx < blocks_per_row_x; kbx += blocks_per_iter) {
--        const int kby = kbx * (qk/QK8_1);
--        const int kqs = vdr * (threadIdx.x % (qi/vdr));
-+    // Dispatch once per block. Full tiles have no row predicates in the K loop.
-+    const auto accumulate = [&](auto tail) {
-+        for (int kbx = threadIdx.x / (qi/vdr); kbx < blocks_per_row_x; kbx += blocks_per_iter) {
-+            const int kby = kbx * (qk/QK8_1);
-+            const int kqs = vdr * (threadIdx.x % (qi/vdr));
+     const block_q8_1 * y = ((const block_q8_1 *) vy) + channel_y*stride_channel_y + token_idx*stride_col_y;
+     const int kbx_offset  = channel_x*stride_channel_x + row0*stride_row_x;
++    // Clamp tail lanes past nrows_x to row0 (guaranteed valid by grid launch); store guards discard them.
++    [[maybe_unused]] const uint32_t max_row = nrows_x - uint32_t(row0) - 1;
+ 
+     // partial sum for each thread
+     float tmp[c_rows_per_block] = {0.0f};
+@@ -1239,10 +1254,11 @@ static __global__ void mul_mat_vec_q_moe(
  
  #pragma unroll
--        for (int i = 0; i < c_rows_per_block; ++i) {
+         for (int i = 0; i < c_rows_per_block; ++i) {
 -            tmp[i] += vec_dot_q_cuda(vx, &y[kby], kbx_offset + i*stride_row_x + kbx, kqs);
--            if constexpr (has_fusion) {
--                if (use_gate) {
++            const uint32_t row_i = (full_rows || c_rows_per_block == 1) ? uint32_t(i) : (uint32_t(i) <= max_row ? uint32_t(i) : 0);
++            tmp[i] += vec_dot_q_cuda(vx, &y[kby], kbx_offset + row_i*stride_row_x + kbx, kqs);
+             if constexpr (has_fusion) {
+                 if (use_gate) {
 -                    tmp_gate[i] += vec_dot_q_cuda(vgate, &y[kby], kbx_offset + i*stride_row_x + kbx, kqs);
-+            for (int i = 0; i < c_rows_per_block; ++i) {
-+                if constexpr (decltype(tail)::value) {
-+                    if (uint32_t(row0 + i) >= nrows_x) {
-+                        continue;
-+                    }
-+                }
-+                tmp[i] += vec_dot_q_cuda(vx, &y[kby], kbx_offset + i*stride_row_x + kbx, kqs);
-+                if constexpr (has_fusion) {
-+                    if (use_gate) {
-+                        tmp_gate[i] += vec_dot_q_cuda(vgate, &y[kby], kbx_offset + i*stride_row_x + kbx, kqs);
-+                    }
++                    tmp_gate[i] += vec_dot_q_cuda(vgate, &y[kby], kbx_offset + row_i*stride_row_x + kbx, kqs);
                  }
              }
          }
-+    };
-+    if (full_rows || c_rows_per_block == 1 || uint32_t(row0 + c_rows_per_block) <= nrows_x) {
-+        accumulate(std::false_type{});
-+    } else {
-+        accumulate(std::true_type{});
-     }
- 
-     ggml_cuda_pdl_lc();
-@@ -1111,7 +1151,7 @@ static __global__ void mul_mat_vec_q_moe(
+@@ -1262,7 +1278,7 @@ static __global__ void mul_mat_vec_q_moe(
      }
  
      // Write results
 -    if (threadIdx.x < c_rows_per_block && (c_rows_per_block == 1 || uint32_t(row0 + threadIdx.x) < nrows_x)) {
-+    if (threadIdx.x < c_rows_per_block && (full_rows || c_rows_per_block == 1 || uint32_t(row0 + threadIdx.x) < nrows_x)) {
++    if (threadIdx.x < c_rows_per_block && (full_rows || c_rows_per_block == 1 || uint32_t(row0) + threadIdx.x < nrows_x)) {
          float result = tmp[threadIdx.x];
          if constexpr (has_fusion) {
              const uint32_t bias_idx = channel_x*stride_channel_dst + row0 + threadIdx.x;
-@@ -1178,7 +1218,8 @@ static std::pair<dim3, dim3> calc_launch_params(
- template<ggml_type type, int c_ncols_dst, bool small_k = false, bool halve_iters = false>
- static void mul_mat_vec_q_switch_fusion(
-         const void * vx, const void * vy, const int32_t * ids, const ggml_cuda_mm_fusion_args_device fusion, float * dst,
--        const uint32_t ncols_x, const uint3 nchannels_y, const uint32_t stride_row_x, const uint32_t stride_col_y,
-+        const uint32_t ncols_x, const uint3 nchannels_y, const uint32_t nrows_x,
-+        const uint32_t stride_row_x, const uint32_t stride_col_y,
-         const uint32_t stride_col_dst, const uint3 channel_ratio, const uint32_t stride_channel_x,
-         const uint32_t stride_channel_y, const uint32_t stride_channel_dst, const uint3 sample_ratio,
-         const uint32_t stride_sample_x, const uint32_t stride_sample_y, const uint32_t stride_sample_dst,
-@@ -1187,28 +1228,33 @@ static void mul_mat_vec_q_switch_fusion(
- 
-     const bool has_fusion = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr ||
-                             fusion.x_scale != nullptr || fusion.gate_scale != nullptr;
-+    const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(block_nums, block_dims, nbytes_shared, stream);
-+    const auto launch = [&](auto fused) {
-+        constexpr bool fuse = decltype(fused)::value;
-+        auto kernel = mul_mat_vec_q<type, c_ncols_dst, fuse, small_k, halve_iters>;
-+        // For the wider Q4_0 tiles, compile out all bounds tests on aligned matrices.
-+        if constexpr (type == GGML_TYPE_Q4_0 && c_ncols_dst <= 2) {
-+            if (nrows_x % (c_ncols_dst == 1 ? 8 : 4) == 0) {
-+                kernel = mul_mat_vec_q<type, c_ncols_dst, fuse, small_k, halve_iters, true>;
-+            }
-+        }
-+        ggml_cuda_kernel_launch(kernel, launch_params,
-+            vx, vy, ids, fusion, dst, ncols_x, nchannels_y, nrows_x, stride_row_x, stride_col_y, stride_col_dst,
-+            channel_ratio, stride_channel_x, stride_channel_y, stride_channel_dst,
-+            sample_ratio, stride_sample_x, stride_sample_y, stride_sample_dst, ids_stride);
-+    };
-     if constexpr (c_ncols_dst == 1) {
-         if (has_fusion) {
--            const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(block_nums, block_dims, nbytes_shared, stream);
--            ggml_cuda_kernel_launch(mul_mat_vec_q<type, c_ncols_dst, true, small_k, halve_iters>, launch_params,
--                 vx, vy, ids, fusion, dst, ncols_x, nchannels_y, stride_row_x, stride_col_y, stride_col_dst,
--                 channel_ratio, stride_channel_x, stride_channel_y, stride_channel_dst,
--                 sample_ratio, stride_sample_x, stride_sample_y, stride_sample_dst, ids_stride);
-+            launch(std::true_type{});
-             return;
-         }
-     }
--
-     GGML_ASSERT(!has_fusion && "fusion only supported for ncols_dst=1");
--
--    const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(block_nums, block_dims, nbytes_shared, stream);
--    ggml_cuda_kernel_launch(mul_mat_vec_q<type, c_ncols_dst, false, small_k, halve_iters>, launch_params,
--        vx, vy, ids, fusion, dst, ncols_x, nchannels_y, stride_row_x, stride_col_y, stride_col_dst,
--        channel_ratio, stride_channel_x, stride_channel_y, stride_channel_dst,
--        sample_ratio, stride_sample_x, stride_sample_y, stride_sample_dst, ids_stride);
-+    launch(std::false_type{});
+@@ -1319,8 +1335,8 @@ static bool mmvq_has_fusion(const ggml_cuda_mm_fusion_args_device & fusion) {
+            fusion.x_scale != nullptr || fusion.gate_scale != nullptr;
  }
  
 -template <ggml_type type>
 -static void mul_mat_vec_q_moe_launch(
 +template <ggml_type type, int rows_per_block>
 +static void mul_mat_vec_q_moe_launch_impl(
-         const void * vx, const void * vy, const int32_t * ids, const ggml_cuda_mm_fusion_args_device fusion, float * dst,
-         const uint32_t ncols_x, const uint3 nchannels_y, const uint32_t nrows_x,
+         const void * vx, const void * vy, const int32_t * ids, const ggml_cuda_mm_fusion_args_device fusion, void * dst,
+         const ggml_type type_dst, const uint32_t ncols_x, const uint3 nchannels_y, const uint32_t nrows_x,
          const uint32_t stride_row_x, const uint32_t stride_col_y, const uint32_t stride_col_dst,
-@@ -1216,7 +1262,6 @@ static void mul_mat_vec_q_moe_launch(
+@@ -1328,7 +1344,6 @@ static void mul_mat_vec_q_moe_launch(
          const uint32_t ncols_dst, const uint32_t ids_stride,
          const int warp_size, const int nchannels_dst, cudaStream_t stream) {
  
@@ -3809,42 +3848,52 @@ index b5ad3f5..b785b04 100644
      const int64_t nblocks_rows = (nrows_x + rows_per_block - 1) / rows_per_block;
      const dim3 block_nums(nblocks_rows, nchannels_dst + (fusion.shared_up != nullptr));
      const dim3 block_dims(warp_size, ncols_dst);
-@@ -1225,19 +1270,53 @@ static void mul_mat_vec_q_moe_launch(
-     const bool has_fusion = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr ||
-                             fusion.x_scale != nullptr || fusion.gate_scale != nullptr;
+@@ -1336,7 +1351,15 @@ static void mul_mat_vec_q_moe_launch(
  
--    if (has_fusion) {
--        ggml_cuda_kernel_launch(mul_mat_vec_q_moe<type, rows_per_block, true>, launch_params,
-+    const auto launch = [&](auto fused) {
-+        constexpr bool fuse = decltype(fused)::value;
-+        auto kernel = mul_mat_vec_q_moe<type, rows_per_block, fuse>;
+     const bool has_fusion = mmvq_has_fusion(fusion);
+ 
+-    const auto launch = [&](auto kernel, auto * dst_d) {
++    const auto launch_moe = [&](auto dst_type_tag, auto * dst_d, auto fused_tag) {
++        constexpr ggml_type c_type_dst = decltype(dst_type_tag)::value;
++        constexpr bool fuse = decltype(fused_tag)::value;
++        auto kernel = mul_mat_vec_q_moe<type, rows_per_block, fuse, c_type_dst>;
 +        if constexpr (type == GGML_TYPE_Q4_0 && rows_per_block == 8) {
 +            if (nrows_x % rows_per_block == 0) {
-+                kernel = mul_mat_vec_q_moe<type, rows_per_block, fuse, true>;
++                kernel = mul_mat_vec_q_moe<type, rows_per_block, fuse, c_type_dst, true>;
 +            }
 +        }
-+        ggml_cuda_kernel_launch(kernel, launch_params,
-             vx, vy, ids, fusion, dst, ncols_x, nchannels_y, nrows_x,
+         ggml_cuda_kernel_launch(kernel, launch_params,
+             vx, vy, ids, fusion, dst_d, ncols_x, nchannels_y, nrows_x,
              stride_row_x, stride_col_y, stride_col_dst,
-             stride_channel_x, stride_channel_y, stride_channel_dst,
-             ncols_dst, ids_stride);
-+    };
-+    if (has_fusion) {
-+        launch(std::true_type{});
-     } else {
--        ggml_cuda_kernel_launch(mul_mat_vec_q_moe<type, rows_per_block, false>, launch_params,
--            vx, vy, ids, fusion, dst, ncols_x, nchannels_y, nrows_x,
--            stride_row_x, stride_col_y, stride_col_dst,
--            stride_channel_x, stride_channel_y, stride_channel_dst,
--            ncols_dst, ids_stride);
-+        launch(std::false_type{});
-+    }
-+}
-+
+@@ -1347,16 +1370,16 @@ static void mul_mat_vec_q_moe_launch(
+     switch (type_dst) {
+         case GGML_TYPE_F32:
+             if (has_fusion) {
+-                launch(mul_mat_vec_q_moe<type, rows_per_block, true,  GGML_TYPE_F32>, (float *) dst);
++                launch_moe(std::integral_constant<ggml_type, GGML_TYPE_F32>{}, (float *) dst, std::true_type{});
+             } else {
+-                launch(mul_mat_vec_q_moe<type, rows_per_block, false, GGML_TYPE_F32>, (float *) dst);
++                launch_moe(std::integral_constant<ggml_type, GGML_TYPE_F32>{}, (float *) dst, std::false_type{});
+             }
+             break;
+         case GGML_TYPE_BF16:
+             if (has_fusion) {
+-                launch(mul_mat_vec_q_moe<type, rows_per_block, true,  GGML_TYPE_BF16>, (nv_bfloat16 *) dst);
++                launch_moe(std::integral_constant<ggml_type, GGML_TYPE_BF16>{}, (nv_bfloat16 *) dst, std::true_type{});
+             } else {
+-                launch(mul_mat_vec_q_moe<type, rows_per_block, false, GGML_TYPE_BF16>, (nv_bfloat16 *) dst);
++                launch_moe(std::integral_constant<ggml_type, GGML_TYPE_BF16>{}, (nv_bfloat16 *) dst, std::false_type{});
+             }
+             break;
+         default:
+@@ -1364,6 +1387,34 @@ static void mul_mat_vec_q_moe_launch(
+     }
+ }
+ 
 +template <ggml_type type>
 +static void mul_mat_vec_q_moe_launch(
-+        const void * vx, const void * vy, const int32_t * ids, const ggml_cuda_mm_fusion_args_device fusion, float * dst,
-+        const uint32_t ncols_x, const uint3 nchannels_y, const uint32_t nrows_x,
++        const void * vx, const void * vy, const int32_t * ids, const ggml_cuda_mm_fusion_args_device fusion, void * dst,
++        const ggml_type type_dst, const uint32_t ncols_x, const uint3 nchannels_y, const uint32_t nrows_x,
 +        const uint32_t stride_row_x, const uint32_t stride_col_y, const uint32_t stride_col_dst,
 +        const uint32_t stride_channel_x, const uint32_t stride_channel_y, const uint32_t stride_channel_dst,
 +        const uint32_t ncols_dst, const uint32_t ids_stride,
@@ -3853,25 +3902,27 @@ index b5ad3f5..b785b04 100644
 +    if constexpr (type == GGML_TYPE_Q4_0) {
 +        if (table_id == MMVQ_PARAMETERS_PASCAL_DP4A) {
 +            mul_mat_vec_q_moe_launch_impl<type, 8>(
-+                vx, vy, ids, fusion, dst, ncols_x, nchannels_y, nrows_x,
++                vx, vy, ids, fusion, dst, type_dst, ncols_x, nchannels_y, nrows_x,
 +                stride_row_x, stride_col_y, stride_col_dst,
 +                stride_channel_x, stride_channel_y, stride_channel_dst,
 +                ncols_dst, ids_stride, warp_size, nchannels_dst, stream);
 +            return;
 +        }
-     }
++    }
 +
 +    // 2 gives best perf based on tuning on non-Pascal architectures.
 +    mul_mat_vec_q_moe_launch_impl<type, 2>(
-+        vx, vy, ids, fusion, dst, ncols_x, nchannels_y, nrows_x,
++        vx, vy, ids, fusion, dst, type_dst, ncols_x, nchannels_y, nrows_x,
 +        stride_row_x, stride_col_y, stride_col_dst,
 +        stride_channel_x, stride_channel_y, stride_channel_dst,
 +        ncols_dst, ids_stride, warp_size, nchannels_dst, stream);
- }
- 
++}
++
+ // The small_k and halve_iters flags of the ncols_dst == 1 kernel, halve_iters not yet masked by can_halve_iters.
  template <ggml_type type>
-@@ -1336,7 +1415,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
-             vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, nrows_x,
+ static std::pair<bool, bool> mmvq_flags_ncols_dst_1(const int cc, const mmvq_parameter_table_id table_id, const int warp_size, const int ncols_x,
+@@ -1467,7 +1518,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
+             vx, vy, ids, fusion, dst, type_dst, ncols_x, nchannels_y_fd, nrows_x,
              stride_row_x, stride_col_y, stride_col_dst,
              stride_channel_x, stride_channel_y, stride_channel_dst,
 -            ncols_dst, ids_stride, warp_size, nchannels_dst, stream);
@@ -3879,91 +3930,110 @@ index b5ad3f5..b785b04 100644
          return;
      }
  
-@@ -1358,7 +1437,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
-                 const std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst + (fusion.shared_up != nullptr),
-                                                                               nsamples_dst, warp_size, table_id, c_small_k, c_halve_iters);
-                 mul_mat_vec_q_switch_fusion<type, c_ncols_dst, c_small_k, c_halve_iters>(
--                    vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
-+                    vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, nrows_x, stride_row_x, stride_col_y, stride_col_dst,
-                     channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst, sample_ratio_fd,
-                     stride_sample_x, stride_sample_y, stride_sample_dst, dims.first, dims.second, 0, ids_stride,
-                     stream);
-@@ -1375,7 +1454,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
-         case 2: {
-             constexpr int c_ncols_dst = 2;
-             std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id);
--            mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
-+            mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, nrows_x, stride_row_x, stride_col_y, stride_col_dst,
-                  channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
-                  sample_ratio_fd, stride_sample_x, stride_sample_y, stride_sample_dst,
-                  dims.first, dims.second, 0, ids_stride, stream);
-@@ -1383,7 +1462,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
-         case 3: {
-             constexpr int c_ncols_dst = 3;
-             std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id);
--            mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
-+            mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, nrows_x, stride_row_x, stride_col_y, stride_col_dst,
-                  channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
-                  sample_ratio_fd, stride_sample_x, stride_sample_y, stride_sample_dst,
-                  dims.first, dims.second, 0, ids_stride, stream);
-@@ -1391,7 +1470,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
-         case 4: {
-             constexpr int c_ncols_dst = 4;
-             std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id);
--            mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
-+            mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, nrows_x, stride_row_x, stride_col_y, stride_col_dst,
-                  channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
-                  sample_ratio_fd, stride_sample_x, stride_sample_y, stride_sample_dst,
-                  dims.first, dims.second, 0, ids_stride, stream);
-@@ -1399,7 +1478,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
-         case 5: {
-             constexpr int c_ncols_dst = 5;
-             std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id);
--            mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
-+            mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, nrows_x, stride_row_x, stride_col_y, stride_col_dst,
-                  channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
-                  sample_ratio_fd, stride_sample_x, stride_sample_y, stride_sample_dst,
-                  dims.first, dims.second, 0, ids_stride, stream);
-@@ -1407,7 +1486,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
-         case 6: {
-             constexpr int c_ncols_dst = 6;
-             std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id);
--            mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
-+            mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, nrows_x, stride_row_x, stride_col_y, stride_col_dst,
-                  channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
-                  sample_ratio_fd, stride_sample_x, stride_sample_y, stride_sample_dst,
-                  dims.first, dims.second, 0, ids_stride, stream);
-@@ -1415,7 +1494,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
-         case 7: {
-             constexpr int c_ncols_dst = 7;
-             std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id);
--            mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
-+            mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, nrows_x, stride_row_x, stride_col_y, stride_col_dst,
-                  channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
-                  sample_ratio_fd, stride_sample_x, stride_sample_y, stride_sample_dst,
-                  dims.first, dims.second, 0, ids_stride, stream);
-@@ -1423,7 +1502,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
-         case 8: {
-             constexpr int c_ncols_dst = 8;
-             std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id);
--            mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
-+            mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, nrows_x, stride_row_x, stride_col_y, stride_col_dst,
-                  channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
-                  sample_ratio_fd, stride_sample_x, stride_sample_y, stride_sample_dst,
-                  dims.first, dims.second, 0, ids_stride, stream);
-diff --git a/ggml/src/ggml-cuda/vecdotq.cuh b/ggml/src/ggml-cuda/vecdotq.cuh
-index d5ff93b..b883902 100644
---- a/ggml/src/ggml-cuda/vecdotq.cuh
-+++ b/ggml/src/ggml-cuda/vecdotq.cuh
+@@ -1496,26 +1547,46 @@ static void mul_mat_vec_q_switch_ncols_dst(
+     };
+ 
+     if (ncols_dst == 1) {
+-        const auto launch_single = [&](auto fusion_tag) {
++        const auto launch_single = [&](auto fusion_tag, auto full_tag) {
+             constexpr bool fused = decltype(fusion_tag)::value;
++            constexpr bool full  = decltype(full_tag)::value;
+             if (small_k) {
+-                launch(mul_mat_vec_q<type, 1, fused, true>);
++                launch(mul_mat_vec_q<type, 1, fused, true, false, full>);
+             } else if (halve_iters) {
+-                launch(mul_mat_vec_q<type, 1, fused, false, can_halve_iters>);
++                launch(mul_mat_vec_q<type, 1, fused, false, can_halve_iters, full>);
+             } else {
+-                launch(mul_mat_vec_q<type, 1, fused>);
++                launch(mul_mat_vec_q<type, 1, fused, false, false, full>);
+             }
+         };
++        // For the wider Q4_0 tiles, compile out all bounds tests on aligned matrices.
++        if constexpr (type == GGML_TYPE_Q4_0) {
++            if (nrows_x % 8 == 0 && nrows_dst == nrows_x) {
++                if (has_fusion) {
++                    launch_single(std::true_type{}, std::true_type{});
++                } else {
++                    launch_single(std::false_type{}, std::true_type{});
++                }
++                return;
++            }
++        }
+         if (has_fusion) {
+-            launch_single(std::true_type{});
++            launch_single(std::true_type{}, std::false_type{});
+         } else {
+-            launch_single(std::false_type{});
++            launch_single(std::false_type{}, std::false_type{});
+         }
+         return;
+     }
+ 
+     switch (ncols_dst) {
+-        case 2: launch(mul_mat_vec_q<type, 2, false>); break;
++        case 2:
++            if constexpr (type == GGML_TYPE_Q4_0) {
++                if (nrows_x % 4 == 0 && nrows_dst == nrows_x) {
++                    launch(mul_mat_vec_q<type, 2, false, false, false, true>);
++                    break;
++                }
++            }
++            launch(mul_mat_vec_q<type, 2, false>);
++            break;
+         case 3: launch(mul_mat_vec_q<type, 3, false>); break;
+         case 4: launch(mul_mat_vec_q<type, 4, false>); break;
+         case 5: launch(mul_mat_vec_q<type, 5, false>); break;
+@@ -1724,7 +1795,7 @@ static void mul_mat_vec_q_group_launch(
+     const ggml_cuda_kernel_launch_params launch_params(block_nums, block_dims, 0, stream);
+     // x, dst and their strides come from args, a group has no ids, fusion, channels or samples
+     const uint3 one = init_fastdiv_values(1);
+-    ggml_cuda_kernel_launch(mul_mat_vec_q<type, c_ncols_dst, false, small_k, false, mmvq_group_args>, launch_params,
++    ggml_cuda_kernel_launch(mul_mat_vec_q<type, c_ncols_dst, false, small_k, false, false, mmvq_group_args>, launch_params,
+         nullptr, vy, nullptr, ggml_cuda_mm_fusion_args_device{}, nullptr, GGML_TYPE_F32, (uint32_t) ncols_x, 0u, one, 0u, (uint32_t) stride_col_y, 0u,
+         one, 0u, 0u, 0u, one, 0u, 0u, 0u, 0u, args);
+ }
+diff --git a/ggml/src/ggml-cuda/quantize-unpack.cuh b/ggml/src/ggml-cuda/quantize-unpack.cuh
+index b71851b..ce0f78c 100644
+--- a/ggml/src/ggml-cuda/quantize-unpack.cuh
++++ b/ggml/src/ggml-cuda/quantize-unpack.cuh
 @@ -1,6 +1,7 @@
  #pragma once
  
- #include "common.cuh"
+ #include "common-math.cuh"
 +#include "lop3-sm61.cuh"
  
  #include <cstdint>
  
-@@ -571,6 +572,12 @@ static __device__ __forceinline__ float vec_dot_q5_K_q8_1_impl_vmmq(
+@@ -152,9 +153,15 @@ static __device__ __forceinline__ int ggml_cuda_tq2_0_unpack4(const uint32_t q,
+ 
+ // The 6-bit scales 4*ksc .. 4*ksc + 3 of a q3_K block, minus 32, as int8.
+ static __device__ __forceinline__ int unpack_scales_q3_K(const uint8_t * scales, const int ksc) {
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == 610
++    const uint32_t sc_low  = static_cast<uint32_t>(get_int_b2(scales, ksc % 2)) >> (4 * (ksc / 2));
++    const uint32_t sc_high = (static_cast<uint32_t>(get_int_b2(scales, 2)) >> (2 * ksc)) << 4;
++    return ggml_cuda_sm61::sm61_q6_k_s8x4(sc_low, sc_high);
++#else
+     const int sc_low  = (get_int_b2(scales, ksc % 2) >> (4 * (ksc / 2))) & 0x0F0F0F0F;
+     const int sc_high = ((get_int_b2(scales, 2) >> (2 * ksc)) << 4) & 0x30303030;
+     return __vsub4(sc_low | sc_high, 0x20202020);
++#endif
+ }
+ 
+ static __device__ __forceinline__ int unpack_scales_q45_K(const int * scales, const int ksc) {
+diff --git a/ggml/src/ggml-cuda/vecdotq.cuh b/ggml/src/ggml-cuda/vecdotq.cuh
+index d676288..88473f9 100644
+--- a/ggml/src/ggml-cuda/vecdotq.cuh
++++ b/ggml/src/ggml-cuda/vecdotq.cuh
+@@ -3,6 +3,7 @@
+ #include "common-float.cuh"
+ #include "common-math.cuh"
+ #include "quantize-unpack.cuh"
++#include "lop3-sm61.cuh"
+ 
+ #include <cstdint>
+ 
+@@ -363,6 +364,12 @@ static __device__ __forceinline__ float vec_dot_q5_K_q8_1_impl_vmmq(
  
  #pragma unroll
      for (int i = 0; i < QR5_K; ++i) {
@@ -3976,7 +4046,7 @@ index d5ff93b..b883902 100644
          const int vl0i = (vl[0] >> (4*i)) & 0x0F0F0F0F;
          const int vl1i = (vl[1] >> (4*i)) & 0x0F0F0F0F;
  
-@@ -579,6 +586,7 @@ static __device__ __forceinline__ float vec_dot_q5_K_q8_1_impl_vmmq(
+@@ -371,6 +378,7 @@ static __device__ __forceinline__ float vec_dot_q5_K_q8_1_impl_vmmq(
  
          const int v0i = vl0i | vh0i;
          const int v1i = vl1i | vh1i;

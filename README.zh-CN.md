@@ -3,9 +3,9 @@
 [English](README.md) | 简体中文
 
 > [!WARNING]
-> **实验性项目。** 目前实机运行测试仅覆盖 NVIDIA P104-100（主力测试模型 `unsloth/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf`）。
+> **实验性项目。** 目前实机运行测试仅覆盖 NVIDIA P104-100（已测模型：`unsloth/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf`、`unsloth/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf` 与 `unsloth/Qwen3-0.6B-Q4_K_M.gguf`）。
 
-**PascalForge v0.1** 是面向 NVIDIA Pascal（`sm_61`）的 [llama.cpp](https://github.com/ggml-org/llama.cpp) CUDA 优化补丁集（基于 [`b13171`](https://github.com/ggml-org/llama.cpp/commit/88405c1afe4557e6e90e078650d94d61a3a568aa) 开发并完成全部验证；相近上游版本在 `ggml-cuda` 无冲突时也可适配源码补丁），通过原生 `Q8_0` FlashAttention、CUDA Graphs 与 `Q4_0` 矩阵核优化大幅提升老显卡的预填充与解码速度。当前最新版为 **`v0.1.3`**，完整验证与消融见 [RELIABILITY.md](benchmarks/RELIABILITY.md)，版本历史见 [CHANGELOG.md](CHANGELOG.md)。
+**PascalForge v0.1** 是面向 NVIDIA Pascal（`sm_61`）的 [llama.cpp](https://github.com/ggml-org/llama.cpp) CUDA 优化补丁集——当前 **`v0.1.4`** 已全面适配并验证于最新上游 [`b13681`](https://github.com/ggml-org/llama.cpp/commit/1d113fe07aaf9ab8cd2348b386df10c6df711374)（无过滤 `CUDA0` 全套回归 **25,561 / 25,561 PASS**；`v0.1.0`–`v0.1.3` 基于 `b13171`），通过原生 `Q8_0` FlashAttention、CUDA Graphs 与 `Q4_0` 矩阵核优化大幅提升老显卡的预填充与解码速度。`v0.1.4` 包含默认启用的单循环 `B3` MMVQ 尾块修复、适配 `b13681` 新版紧凑 `Q4_0` MMQ 共享内存布局（双 P104-100 上 Gemma 4 26B `pp2048` 提升至 **1,349 t/s**、`tg128` 提升至 **61.3 t/s**），以及可选的高精度双项残差 DP4A FlashAttention 预填充模式（`GGML_CUDA_SM61_FA_HIGH_PRECISION=1`，默认仍保持最高速单级 INT8 路径）；完整验证见 [RELIABILITY.md](benchmarks/RELIABILITY.md)，版本历史见 [CHANGELOG.md](CHANGELOG.md)。
 
 PascalForge 构建于 [Kenneth Perry 的 Pascal 优化工作](https://github.com/s1mply-parad0x1cal/llama-cpp-sm61-optimizations)之上。理论上适用于其他 `sm_61` 显卡，包括 GTX 1050 / 1050 Ti / 1060 / 1070 / 1080 / 1080 Ti、Titan X (Pascal)、Titan Xp、Tesla P4 / P40 及 P106-100。P100（`sm_60`）与 Jetson TX2（`sm_62`）不在 `sm_61` 主路径范围内（部分 MMVQ 参数表与 `sm_62` 共用）。
 
@@ -36,7 +36,7 @@ PascalForge 构建于 [Kenneth Perry 的 Pascal 优化工作](https://github.com
 
 ## 核心改动
 
-全部改动严格限定在 `ggml/src/ggml-cuda/` 目录下（完整补丁共 15 个文件；相对 `v3` 增量共 13 个文件）：
+全部改动严格限定在 `ggml/src/ggml-cuda/` 目录下（`b13681` 独立完整补丁共 17 个文件：14 个修改 + 3 个新增）：
 
 1. **Pascal `sm_61` CUDA Graphs 解锁（`ggml-cuda.cu`）** — *适用于符合条件的 `sm_61` 计算图*
    - 当编译包含 `sm_61` SASS 时，为 Pascal GP10x（`sm_61`）解锁 CUDA Graph 重放，保留上游全部逐算子兼容性检查、MoE 同步回退与形状变化重建逻辑。
@@ -46,16 +46,16 @@ PascalForge 构建于 [Kenneth Perry 的 Pascal 优化工作](https://github.com
 2. **Pascal 原生 `Q8_0` FlashAttention（`fattn-tile-dp4a-sm61.cuh`、`fattn.cu`）** — *`D=256`（`GQA % 2 == 0`）与 `D=512`（`GQA % 8 == 0`），`Q8_0` KV Cache*
    - 将 `need_f16_K = false; need_f16_V = false;`——彻底消除上游 `flash_attn_tile` 每层将 `Q8_0` 反量化为 `F16` 的临时显存缓冲与显存往返带宽。历史离线峰值显存变化为 GPU0 `-90 MiB`、GPU1 `+4 MiB`。上述计时均为 `Q8_0` 路径之间的对比。
    - **非对齐偏移视图**：在 `sm_61` 上必要时自动走同流临时对齐中转（含回退路径）；正常 16 字节对齐输入零开销直通原路径。
-   - **Prefill**：对 `Q` 做临时量化，采用 `D=256` lane-owns-row `__dp4a` 核函数与 `D=512` 双 warp D-split 35.1 KiB 共享内存核函数，并支持全 `-inf` mask 块加载前预跳过（较原版快 **2.15×–3.40×**，较 `v3` 快 **2.19×–3.29×**）。
+   - **Prefill**：对 `Q` 做临时量化，采用 `D=256` lane-owns-row `__dp4a` 核函数与 `D=512` 双 warp D-split 35.1 KiB 共享内存核函数，并支持全 `-inf` mask 块加载前预跳过（较原版快 **2.15×–3.40×**，较 `v3` 快 **2.19×–3.29×**）。`v0.1.4+` 新增可选高精度模式 `GGML_CUDA_SM61_FA_HIGH_PRECISION=1`（固定比例双项残差 DP4A `d_lo = d_hi / 254`，`D=512` 采用 `2×8` D-split），单算子 RMS 误差降低约 250×，在稠密模型 Gemma 4 E4B 上以 `−0.3%`～`−1.6%` 预填充代价使实测 KLD 接近上游 `fattn-tile` 水平（26B 长上下文 `D=512` 下为 `−1.9%`～`−12.6%`）。
    - **Decode（`nq = 1, 2`）**：寄存器内保持**纯 FP32 `Q`** 并直读原生 `Q8_0` K/V，配合 `D=512` 四行 butterfly 归约（较原版快 **2.21×–4.27×**，实测形状下相对纯 FP32 参考误差 `rel_l2 <= 2e-6`）。
 
 3. **`Q4_0` MMQ / MoE 与 MMVQ 优化（`mmq.cuh`、`mmq-vec-dot.cuh`、`mmq-config-pascal-dp4a.cuh`、`mmq.cu`、`mmvq.cu`）**
    - 在 `sm_61` MoE 上启用 `rows_innermost` 分块遍历，保护 2 MiB L2 热点专家激活值。
    - 向量化 `int4` `tile_y` / `y1_prefetch`（`J >= 16`）与零溢出两档 `Q4_0` DP4A 寄存器分块，在 `sm_61` 上将 `J = 8, 16, 24` 占用率提至 `3`；`sm_62` 编译目标保持上游 MMQ 启动边界。
    - `K` 维感知的 MoE 扩宽（`ne02 >= 32 && ne00 >= 1408`）+ 面向 Gemma 4 26B `Q4_0` 专家的 GPU 侧 8/16/24/32 有效列宽分组派发（可通过 `GGML_CUDA_DISABLE_SM61_MOE_TILES=1` 关闭）。
-   - `MMVQ_PARAMETERS_PASCAL_DP4A`（同时涵盖 `sm_62`）下 `Q4_0` `rows_per_block = 8`（`ncols_dst = 1` 与 `mul_mat_vec_q_moe`）和 `4`（`ncols_dst = 2`）。`v0.1.3` 在尾块中统一按矩阵真实行数保护权重读取、跳过专家清零、Gate、Bias 及结果写回。
+   - `MMVQ_PARAMETERS_PASCAL_DP4A`（同时涵盖 `sm_62`）下 `Q4_0` `rows_per_block = 8`（`ncols_dst = 1` 与 `mul_mat_vec_q_moe`）和 `4`（`ncols_dst = 2`）。`v0.1.3` 补齐了尾块真实行数边界保护，`v0.1.4` 进一步精简为单循环 `max_row` 尾行钳制（无 K-loop 复制）并保留对齐 `Q4_0` 的 `full_rows` 快速路径。
 
-4. **`v3` Pascal 基线（`fattn-dp4a-sm61.cuh`、`lop3-sm61.cuh`、`mmq-few.cu`、`fusion.cu`、`mmq-load-tiles.cuh`、`vecdotq.cuh`）**
+4. **`v3` Pascal 基线（`fattn-dp4a-sm61.cuh`、`lop3-sm61.cuh`、`mmq-few.cu`、`fusion.cu`、`mmq-load-tiles.cuh`、`quantize-unpack.cuh`、`vecdotq.cuh`）**
    - 随完整补丁一并提供，并补齐了多架构 fatbin 主机/设备一致性门控（`ggml_cuda_highest_compiled_arch(cc) == GGML_CUDA_CC_DP4A` 与 `!defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)`）。
 
 ---
@@ -66,9 +66,8 @@ PascalForge 构建于 [Kenneth Perry 的 Pascal 优化工作](https://github.com
 
 | 文件 | 适用基线 | 说明 |
 |---|---|---|
-| [`patches/pascalforge-b13171-v0.1.3.patch`](patches/pascalforge-b13171-v0.1.3.patch) | 纯净上游 `llama.cpp b13171`（`88405c1`） | 完整独立补丁（含 `v3` + PascalForge 全部改动及 `v0.1.3` MMVQ 边界修复） |
-| [`patches/pascalforge-v0.1.3-over-v3.patch`](patches/pascalforge-v0.1.3-over-v3.patch) | 本地适配至 `b13171` 的 [Kenneth Perry `v3` 补丁](https://github.com/s1mply-parad0x1cal/llama-cpp-sm61-optimizations/tree/8d93cdca719dcb7637766148a8468ff03b262e5d/patches) | 便于审阅 PascalForge 相对 `v3` 的增量改动；从纯净源码构建请直接用上面的独立补丁 |
-| [`patches/upstream-pr-split/`](patches/upstream-pr-split/) | 纯净上游 `llama.cpp b13171`（`88405c1`） | 4 份相互独立、可自由叠合的补丁（`01` CUDA Graphs、`02` `Q4_0` MMVQ、`03` `Q4_0` MMQ/MoE、`04` 原生 `Q8_0` FA），零 `v3` 依赖 |
+| [`patches/pascalforge-b13681-v0.1.4.patch`](patches/pascalforge-b13681-v0.1.4.patch) | 纯净上游 `llama.cpp b13681`（`1d113fe0`） | 完整独立补丁（含 `v3` 基线、`B3` 单循环 MMVQ 钳制、`b13681` 紧凑 SRAM `Q4_0` MMQ 与双模式 `Q8_0` FA） |
+| [`patches/upstream-pr-split/`](patches/upstream-pr-split/) | 纯净上游 `llama.cpp b13681`（`1d113fe0`） | 4 份相互独立、可自由叠合的补丁（`01` CUDA Graphs、`02` `Q4_0` MMVQ、`03` `Q4_0` MMQ/MoE、`04` 原生 `Q8_0` FA），零 `v3` 依赖 |
 
 在 `PascalForge` 根目录运行 `sha256sum -c SHA256SUMS.txt` 可校验全部文件完整性。
 
@@ -76,17 +75,17 @@ PascalForge 构建于 [Kenneth Perry 的 Pascal 优化工作](https://github.com
 
 ## 快速开始
 
-### 方式一：Windows 即插即用（免编译，合计仅 ~47 MB）
+### 方式一：Windows 即插即用（免编译，合计仅 ~53 MB）
 
 把官方 CPU 精简包直接变成 Pascal CUDA 加速版（需 Windows x64 + Pascal 兼容驱动 + CUDA 12.6–12.9 运行库）：
 
-1. **下宿主包**：从 [llama.cpp `b13171`](https://github.com/ggml-org/llama.cpp/releases/tag/b13171) 下载 `llama-b13171-bin-win-cpu-x64.zip`（24.5 MB）并解压。
-2. **放插件**：从 [`v0.1.3` Release](https://github.com/Cerset/PascalForge/releases/tag/v0.1.3) 下载 `PascalForge-v0.1.3-b13171-win-x64-cuda12.6-sm61-ggml-cuda.zip`（22.7 MB），把里面的 `ggml-cuda.dll` 放进同一目录。
+1. **下宿主包**：从 [llama.cpp `b13681`](https://github.com/ggml-org/llama.cpp/releases/tag/b13681) 下载 `llama-b13681-bin-win-cpu-x64.zip`（26.5 MB）并解压。
+2. **放插件**：从 [`v0.1.4` Release](https://github.com/Cerset/PascalForge/releases/tag/v0.1.4) 下载 `PascalForge-v0.1.4-b13681-win-x64-cuda12.6-sm61-ggml-cuda.zip`（26.7 MB），把里面的 `ggml-cuda.dll` 放进同一目录。
 3. **验证是否装好**（PowerShell）：
 
 ```powershell
 $env:CUDA_DEVICE_ORDER = 'PCI_BUS_ID'
-(Get-FileHash .\ggml-cuda.dll -Algorithm SHA256).Hash   # 应以 AD2B4697 开头（确认是 PascalForge v0.1.3 插件）
+(Get-FileHash .\ggml-cuda.dll -Algorithm SHA256).Hash   # 应以 297DFD63 开头（确认是 PascalForge v0.1.4 b13681 插件）
 .\llama-server.exe --list-devices                       # 确认出现你的 Pascal CUDA 设备（非 none）
 ```
 
@@ -94,14 +93,14 @@ $env:CUDA_DEVICE_ORDER = 'PCI_BUS_ID'
 
 > [!NOTE]
 > - 需 `PATH` 或同目录存在 CUDA 12.6+ 运行库（`cudart64_12.dll`、`cublas64_12.dll`、`cublasLt64_12.dll`，**勿配上游旧版 CUDA 12.4 `cudart`**）；已装 CUDA 12.6–12.9 Toolkit 通常已自动就绪。
-> - 插件已开启 `GGML_BACKEND_DL`，官方 CPU / CUDA 包均会自动加载。推荐配对 `b13171`（ABI 未变的相近版本如 `b13132` 实测可用，较旧版本如 `b12793` 会无法加载）。Linux 或 CUDA 12.0–12.4 用户请走下方方式二。
+> - 插件已开启 `GGML_BACKEND_DL`，官方 CPU / CUDA 包均会自动加载。请配对 `b13681` 以保证 `ggml-base.dll` ABI 兼容。Linux 或 CUDA 12.0–12.4 用户请走下方方式二。
 
 ### 方式二：一键脚本从源码编译（Windows / Linux，任意 CUDA 12.x）
 
 **Windows（x64 Developer PowerShell for Visual Studio 2022）：**
 
 ```powershell
-git clone --branch v0.1.3 https://github.com/Cerset/PascalForge.git
+git clone --branch v0.1.4 https://github.com/Cerset/PascalForge.git
 cd PascalForge
 .\scripts\build.ps1
 ```
@@ -111,19 +110,19 @@ cd PascalForge
 **Linux / Bash：**
 
 ```bash
-git clone --branch v0.1.3 https://github.com/Cerset/PascalForge.git
+git clone --branch v0.1.4 https://github.com/Cerset/PascalForge.git
 cd PascalForge
 ./scripts/build.sh
 ```
 
 *如需同时编译回归测试套件，附加 `--with-tests`；仅预检可加 `--check-only`。*
 
-默认脚本会自动校验补丁 SHA-256、拉取 `llama.cpp b13171`、应用 `v0.1.3` 补丁并编译 `ggml-cuda`、`llama-server`、`llama-cli` 与 `llama-bench`（输出位于 `../llama.cpp/build/bin`）。
+默认脚本会自动校验补丁 SHA-256、拉取 `llama.cpp b13681`、应用 `v0.1.4` 补丁并编译 `ggml-cuda`、`llama-server`、`llama-cli` 与 `llama-bench`（输出位于 `../llama.cpp/build/bin`）。
 
 <details>
 <summary>展开：环境依赖与手动分步编译命令（Windows PowerShell / Bash）</summary>
 
-环境要求：Git、CMake 3.18+、C++17 编译器与 **CUDA 12.x**（实测版本为 CUDA `12.6.77`）。根据 [NVIDIA 兼容性指南](https://developer.nvidia.com/blog/whats-new-and-important-in-cuda-toolkit-13-0/)，R580 是最后一个支持 Pascal 的驱动分支，CUDA 13.0 起已移除 Pascal 离线编译支持（测试主机驱动为 `582.99`）。在 `b13171` 中 `GGML_CUDA_FA` 默认为 `ON`，且默认 `GGML_CUDA_FA_QUANTS` 已包含 `q8_0-q8_0`。
+环境要求：Git、CMake 3.18+、C++17 编译器与 **CUDA 12.x**（实测版本为 CUDA `12.6.77`）。根据 [NVIDIA 兼容性指南](https://developer.nvidia.com/blog/whats-new-and-important-in-cuda-toolkit-13-0/)，R580 是最后一个支持 Pascal 的驱动分支，CUDA 13.0 起已移除 Pascal 离线编译支持（测试主机驱动为 `582.99`）。在 `b13681` 中 `GGML_CUDA_FA` 默认为 `ON`，且默认 `GGML_CUDA_FA_QUANTS` 已包含 `q8_0-q8_0`。
 
 #### Windows（手动）
 
@@ -141,9 +140,9 @@ $pf = (Get-Location).Path
 git clone https://github.com/ggml-org/llama.cpp.git ..\llama.cpp
 if ($LASTEXITCODE) { throw 'Clone failed' }
 Set-Location ..\llama.cpp
-git checkout 88405c1afe4557e6e90e078650d94d61a3a568aa
+git checkout 1d113fe07aaf9ab8cd2348b386df10c6df711374
 if ($LASTEXITCODE) { throw 'Checkout failed' }
-$patch = "$pf\patches\pascalforge-b13171-v0.1.3.patch"
+$patch = "$pf\patches\pascalforge-b13681-v0.1.4.patch"
 git apply --check $patch
 if ($LASTEXITCODE) { throw 'Wrong base or conflicting changes' }
 git apply $patch
@@ -173,9 +172,9 @@ set -e
 export CUDA_DEVICE_ORDER=PCI_BUS_ID
 sha256sum -c SHA256SUMS.txt
 git clone https://github.com/ggml-org/llama.cpp.git ../llama.cpp
-patch="$PWD/patches/pascalforge-b13171-v0.1.3.patch"
+patch="$PWD/patches/pascalforge-b13681-v0.1.4.patch"
 cd ../llama.cpp
-git checkout 88405c1afe4557e6e90e078650d94d61a3a568aa
+git checkout 1d113fe07aaf9ab8cd2348b386df10c6df711374
 git apply --check "$patch"
 git apply "$patch"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=61-real \
@@ -190,10 +189,9 @@ cmake --build build --parallel 7 --target ggml-cuda llama-server llama-cli test-
 
 ### 运行时开关
 
-以下两个禁用开关均**按环境变量是否存在判断**（设为 `0` 同样会禁用）。如需恢复默认行为，请移除对应变量并启动新进程。
-
-- `GGML_CUDA_DISABLE_GRAPHS=1` — 关闭 CUDA Graphs 图重放（上游标准开关）。
-- `GGML_CUDA_DISABLE_SM61_MOE_TILES=1` — 关闭 `sm_61` 有效列宽分组 MoE 派发器，回退至 `v0.1.0` MMQ MoE 路径。
+- `GGML_CUDA_SM61_FA_HIGH_PRECISION=1` — 开启 `sm_61` 原生 `Q8_0` FA 预填充的高精度双项残差 DP4A 模式（`v0.1.4+`）。按整数值判断（`atoi(env) != 0`），未设置或设为 `0` 时保持最高速单级 INT8 默认路径；在稠密 `D=256/512` 模型或对单算子精度敏感的场景下推荐开启。
+- `GGML_CUDA_DISABLE_GRAPHS=1` — 关闭 CUDA Graphs 图重放（上游标准开关；按环境变量是否存在判断，设为 `0` 仍会禁用，移除变量并重启进程恢复默认）。
+- `GGML_CUDA_DISABLE_SM61_MOE_TILES=1` — 关闭 `sm_61` 有效列宽分组 MoE 派发器，回退至 `v0.1.0` MMQ MoE 路径（按环境变量是否存在判断，移除变量并重启进程恢复默认）。
 - `CUDA_DEVICE_ORDER=PCI_BUS_ID` — 多卡主机建议始终设置以固定卡序。
 
 ---
@@ -203,7 +201,7 @@ cmake --build build --parallel 7 --target ggml-cuda llama-server llama-cli test-
 - 实际加速比取决于模型结构、量化类型、批大小与硬件配置；文中实测数据对应上述测试负载。
 - **当前覆盖 `D=256 / 512`（`Q8_0` KV）**：`fattn-tile-dp4a-sm61.cuh` 目前实例化了 `D=256` 与 `D=512`（覆盖 Gemma 2/3/4 全系列）。为 Llama 3 / Qwen 2.5 & 3 / Mistral 补齐 `D=128` 留待后续版本。
 - **MoE 宽度分组派发器（`mmq.cu`）**：当前保守白名单仅面向 `Q4_0`、128 选 8、`ubatch=256` 及 Gemma 4 26B 专家矩阵形状；泛化至任意 MoE 形状留待后续改进。
-- **原生 `Q8_0` FA prefill 单点 KLD 峰值**：[RELIABILITY.md](benchmarks/RELIABILITY.md) 的受控消融已将 Gemma 4 26B `M=256` 单点 `10.945` KLD 峰值隔离定位至原生 `Q8_0` FA prefill 路径；`v0.1.3` 为保留 prefill 加速比未改动该路径。
+- **原生 `Q8_0` FA prefill 精度与开关**：[RELIABILITY.md](benchmarks/RELIABILITY.md) 的 11 段完整对照与 MoE 因果回放表明，Gemma 4 26B 上的单点 KLD 尖峰（`8.6–10.9`，上游 tile 与 `F16 KV` 同样分别出现 `8.76` 和 `7.66`）在留出 8 段上三者 Mean KLD 统计无显著差异，且在 `cb_eval` 观测路径下 MoE 路由级联贡献了主要差异（需保留观测插桩会拆解融合 `topk-moe` 的限制）；而在稠密模型 Gemma 4 E4B 上，开启 `GGML_CUDA_SM61_FA_HIGH_PRECISION=1` 可缩小单级 INT8 误差、使实测 KLD 接近上游 tile 水平（`t=+0.13`）且仅耗 `−0.3%`～`−1.6%` 预填充速度。`v0.1.4` 保留单级 INT8 为默认性能模式，并提供 `GGML_CUDA_SM61_FA_HIGH_PRECISION=1` 作为可选高精度模式。
 - 实机测试环境为双 NVIDIA P104-100（`sm_61`、CUDA 12.6、Windows）。并发在线采样在不同轮次间可能产出不同文本。
 
 ## 致谢与贡献
