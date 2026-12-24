@@ -1,0 +1,191 @@
+name: Build & Publish Linux x64 Prebuilt (sm_61, CUDA 12.6)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build & attach Linux prebuilts to (e.g. v0.1.4)'
+        required: true
+        default: 'v0.1.4'
+      upload_release:
+        description: 'Attach built Linux archives to the GitHub Release for this tag'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux-x64-sm61:
+    runs-on: ubuntu-22.04
+    container:
+      image: nvidia/cuda:12.6.3-devel-ubuntu22.04
+    env:
+      LLAMA_TAG: b13681
+      LLAMA_COMMIT: 1d113fe07aaf9ab8cd2348b386df10c6df711374
+      PATCH_REL: patches/pascalforge-b13681-v0.1.4.patch
+
+    steps:
+      - name: Checkout PascalForge
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Building Linux x64 sm_61 prebuilts for ${TAG} (llama.cpp ${LLAMA_TAG})"
+
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git cmake ninja-build curl ca-certificates tar gzip binutils
+
+      - name: Verify patch checksum
+        run: |
+          expected="$(awk -v f="${PATCH_REL}" '$2 == f { print tolower($1); exit }' SHA256SUMS.txt)"
+          actual="$(sha256sum "${PATCH_REL}" | awk '{ print tolower($1) }')"
+          test "${actual}" = "${expected}"
+          echo "Patch SHA-256 verified: ${actual}"
+
+      - name: Clone llama.cpp b13681 & apply PascalForge patch
+        run: |
+          git clone --filter=blob:none https://github.com/ggml-org/llama.cpp.git /tmp/llama.cpp
+          git -C /tmp/llama.cpp checkout "${LLAMA_COMMIT}"
+          git -C /tmp/llama.cpp apply --check --whitespace=error "${GITHUB_WORKSPACE}/${PATCH_REL}"
+          git -C /tmp/llama.cpp apply "${GITHUB_WORKSPACE}/${PATCH_REL}"
+
+      - name: Configure & build libggml-cuda.so (61-real, GGML_BACKEND_DL=ON)
+        run: |
+          cmake -G Ninja -S /tmp/llama.cpp -B /tmp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=OFF \
+            -DGGML_CUDA=ON \
+            -DCMAKE_CUDA_ARCHITECTURES=61-real \
+            -DGGML_BACKEND_DL=ON \
+            -DGGML_CUDA_FORCE_MMQ=ON \
+            -DGGML_CUDA_NO_VMM=ON \
+            -DGGML_CUDA_GRAPHS=ON \
+            -DGGML_CUDA_FA=ON \
+            -DGGML_CUDA_FA_ALL_QUANTS=OFF \
+            -DCMAKE_BUILD_RPATH='$ORIGIN' \
+            -DLLAMA_BUILD_TOOLS=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_UI=OFF
+          cmake --build /tmp/build --parallel "$(nproc)" --target ggml-cuda
+
+      - name: Verify exports and zero spills on sm_61 FA & Q4_0 MMQ
+        run: |
+          SO_PATH="$(find /tmp/build/bin -maxdepth 1 -name 'libggml-cuda.so*' -type f | head -n1)"
+          echo "Built: ${SO_PATH} ($(stat -c%s "${SO_PATH}") bytes)"
+          nm -D --defined-only "${SO_PATH}" | grep -E 'ggml_backend_init|ggml_backend_cuda_init'
+          cuobjdump --dump-resource-usage /tmp/build/ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/fattn.cu.o \
+            | awk '/Function .*sm61/{f=$0; getline; print f, $0}' | tee /tmp/fa_res.txt
+          if grep -E 'STACK:[1-9]|LOCAL:[1-9]' /tmp/fa_res.txt; then
+            echo "ERROR: non-zero spill in sm_61 FA kernel!" >&2
+            exit 1
+          fi
+          cuobjdump --dump-resource-usage /tmp/build/ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q4_0.cu.o \
+            | tee /tmp/mmq_res.txt | grep -E 'STACK:[1-9]|LOCAL:[1-9]' && exit 1 || true
+          echo "[OK] Exports and 0-spill checks passed."
+
+      - name: Package Linux Plugin & All-in-One Full tar.gz
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          OUT_DIR="/tmp/dist"
+          mkdir -p "${OUT_DIR}/plugin" "${OUT_DIR}/full"
+
+          SO_PATH="$(find /tmp/build/bin -maxdepth 1 -name 'libggml-cuda.so*' -type f | head -n1)"
+          cp -f "${SO_PATH}" "${OUT_DIR}/plugin/libggml-cuda.so"
+          cp -f "${PATCH_REL}" "${OUT_DIR}/plugin/$(basename "${PATCH_REL}")"
+          cp -f LICENSE THIRD_PARTY_NOTICES.md "${OUT_DIR}/plugin/"
+
+          SO_SHA="$(sha256sum "${OUT_DIR}/plugin/libggml-cuda.so" | awk '{print $1}')"
+          PATCH_SHA="$(sha256sum "${OUT_DIR}/plugin/$(basename "${PATCH_REL}")" | awk '{print $1}')"
+
+          # Download official llama.cpp Linux x64 host binaries and verify ABI load
+          curl -fL --retry 3 -o /tmp/upstream-ubuntu.tar.gz \
+            "https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_TAG}/llama-${LLAMA_TAG}-bin-ubuntu-x64.tar.gz"
+          mkdir -p /tmp/upstream-extract
+          tar -xzf /tmp/upstream-ubuntu.tar.gz -C /tmp/upstream-extract
+          HOST_DIR="$(dirname "$(find /tmp/upstream-extract -name llama-server -type f | head -n1)")"
+
+          cp -a "${HOST_DIR}/." "${OUT_DIR}/full/"
+          cp -f "${SO_PATH}" "${OUT_DIR}/full/libggml-cuda.so"
+          cp -f scripts/setup-cuda-runtime.sh "${OUT_DIR}/full/setup-cuda-runtime.sh"
+          chmod +x "${OUT_DIR}/full/setup-cuda-runtime.sh"
+          cp -f LICENSE THIRD_PARTY_NOTICES.md "${OUT_DIR}/full/"
+
+          # Verify dynamic symbol resolution against official upstream libggml-base.so
+          LD_LIBRARY_PATH="${OUT_DIR}/full:/usr/local/cuda/lib64" ldd -r "${OUT_DIR}/full/libggml-cuda.so"
+          "${OUT_DIR}/full/llama-server" --version
+
+          cat > "${OUT_DIR}/plugin/README.txt" <<EOF
+          PascalForge ${TAG} - Prebuilt Linux x64 CUDA Backend Plugin (Pascal sm_61)
+          Target upstream : llama.cpp ${LLAMA_TAG} (${LLAMA_COMMIT})
+          Toolchain       : Ubuntu 22.04 (glibc 2.35+), CUDA 12.6.3, 61-real, GGML_BACKEND_DL=ON
+          libggml-cuda.so : ${SO_SHA}
+          Patch SHA-256   : ${PATCH_SHA}
+          EOF
+
+          cat > "${OUT_DIR}/full/README.txt" <<EOF
+          PascalForge ${TAG} - Prebuilt Linux x64 Bundle (llama.cpp ${LLAMA_TAG} + Pascal sm_61 CUDA)
+          ==========================================================================================
+          This archive merges official llama.cpp ${LLAMA_TAG} (MIT) with PascalForge libggml-cuda.so.
+          1. If CUDA 12.6-12.9 runtime is not installed, run once:
+               ./setup-cuda-runtime.sh
+             (Downloads ONLY libcudart.so.12, libcublas.so.12, libcublasLt.so.12 from NVIDIA PyPI into this folder.)
+          2. Verify device detection:
+               CUDA_DEVICE_ORDER=PCI_BUS_ID ./llama-server --list-devices
+          3. Run llama-server / llama-cli as usual (for Gemma 2/3/4, add: -fa on -ctk q8_0 -ctv q8_0).
+          libggml-cuda.so SHA-256: ${SO_SHA}
+          EOF
+
+          (cd "${OUT_DIR}/plugin" && sha256sum README.txt libggml-cuda.so "$(basename "${PATCH_REL}")" > SHA256SUMS.txt)
+          (cd "${OUT_DIR}/full"   && sha256sum README.txt libggml-cuda.so llama-server > SHA256SUMS.txt)
+
+          PLUG_NAME="PascalForge-${TAG}-${LLAMA_TAG}-linux-x64-cuda12.6-sm61-libggml-cuda.tar.gz"
+          FULL_NAME="PascalForge-${TAG}-${LLAMA_TAG}-linux-x64-cuda12.6-sm61-full.tar.gz"
+
+          tar -czf "/tmp/${PLUG_NAME}" -C "${OUT_DIR}/plugin" .
+          tar -czf "/tmp/${FULL_NAME}" -C "${OUT_DIR}/full" .
+          sha256sum "/tmp/${PLUG_NAME}" "/tmp/${FULL_NAME}" | tee /tmp/linux-sha256.txt
+
+          echo "plug_name=${PLUG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "full_name=${FULL_NAME}" >> "$GITHUB_OUTPUT"
+        id: pkg
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pascalforge-linux-x64-sm61
+          path: |
+            /tmp/${{ steps.pkg.outputs.plug_name }}
+            /tmp/${{ steps.pkg.outputs.full_name }}
+            /tmp/linux-sha256.txt
+
+      - name: Attach Linux archives to GitHub Release
+        if: ${{ github.event_name == 'push' || github.event.inputs.upload_release == true }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" --clobber \
+              "/tmp/${{ steps.pkg.outputs.plug_name }}" \
+              "/tmp/${{ steps.pkg.outputs.full_name }}"
+          else
+            echo "Release ${TAG} does not exist yet; creating release and uploading Linux archives..."
+            gh release create "${TAG}" \
+              --title "PascalForge ${TAG} (llama.cpp ${LLAMA_TAG})" \
+              --notes "Prebuilt Linux x64 (sm_61, CUDA 12.6) packages built automatically via GitHub Actions." \
+              "/tmp/${{ steps.pkg.outputs.plug_name }}" \
+              "/tmp/${{ steps.pkg.outputs.full_name }}"
+          fi

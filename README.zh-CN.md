@@ -75,25 +75,42 @@ PascalForge 构建于 [Kenneth Perry 的 Pascal 优化工作](https://github.com
 
 ## 快速开始
 
-### 方式一：Windows 即插即用（免编译，合计仅 ~53 MB）
+### 方式一：预编译开箱整合包（Windows & Linux x64，免编译、免装 3 GB CUDA Toolkit）
 
-把官方 CPU 精简包直接变成 Pascal CUDA 加速版（需 Windows x64 + Pascal 兼容驱动 + CUDA 12.6–12.9 运行库）：
+整合包已将官方 `llama.cpp b13681`（MIT 协议）与 PascalForge `sm_61` CUDA 后端合并打包，并内置 `setup-cuda-runtime` 脚本：如果电脑没装 CUDA 12.6–12.9 Toolkit，运行一次即可从 NVIDIA 官方 PyPI 源自动拉取并校验仅需的 3 个运行库（`cudart` / `cublas` / `cublasLt`，免装 Python），用完后完全按原版 `llama.cpp` 习惯运行，不做额外干预。
 
-1. **下宿主包**：从 [llama.cpp `b13681`](https://github.com/ggml-org/llama.cpp/releases/tag/b13681) 下载 `llama-b13681-bin-win-cpu-x64.zip`（26.5 MB）并解压。
-2. **放插件**：从 [`v0.1.4` Release](https://github.com/Cerset/PascalForge/releases/tag/v0.1.4) 下载 `PascalForge-v0.1.4-b13681-win-x64-cuda12.6-sm61-ggml-cuda.zip`（26.7 MB），把里面的 `ggml-cuda.dll` 放进同一目录。
-3. **验证是否装好**（PowerShell）：
+#### Windows x64（Pascal 显卡 + R580 分支或兼容驱动）
+
+1. **下载解压**：从 [`v0.1.4` Release](https://github.com/Cerset/PascalForge/releases/tag/v0.1.4) 下载 `PascalForge-v0.1.4-b13681-win-x64-cuda12.6-sm61-full.zip`（54.0 MB）并解压。
+2. **补齐 CUDA 12.6 运行库（已装 CUDA 12.6–12.9 Toolkit 可跳过）**：双击 `setup-cuda-runtime.bat`（或在 PowerShell 运行 `.\setup-cuda-runtime.ps1`，国内可加 `-CnMirror` 走清华镜像）。
+3. **验证设备**（PowerShell）：
 
 ```powershell
 $env:CUDA_DEVICE_ORDER = 'PCI_BUS_ID'
-(Get-FileHash .\ggml-cuda.dll -Algorithm SHA256).Hash   # 应以 297DFD63 开头（确认是 PascalForge v0.1.4 b13681 插件）
-.\llama-server.exe --list-devices                       # 确认出现你的 Pascal CUDA 设备（非 none）
+(Get-FileHash .\ggml-cuda.dll -Algorithm SHA256).Hash   # 应以 297DFD63 开头
+.\llama-server.exe --list-devices                       # 确认出现你的 Pascal CUDA 设备
 ```
 
-输出中看到 `CUDA0: NVIDIA ...` 且哈希匹配即安装成功（官方 CPU 包本身不含 CUDA 后端，能列出 GPU 就说明插件已生效）。之后按你平时的命令正常使用 `llama-server.exe` / `llama-cli.exe` 即可；跑 Gemma 2/3/4 时建议加上 `-fa on -ctk q8_0 -ctv q8_0` 以启用原生 `Q8_0` FlashAttention。
+也可直接一行 PowerShell 自动安装：`irm https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/install.ps1 | iex`。
+
+#### Linux x64（Ubuntu 22.04+ / glibc 2.35+，Pascal 显卡 + R580 分支或兼容驱动）
+
+1. **下载解压**：从 [`v0.1.4` Release](https://github.com/Cerset/PascalForge/releases/tag/v0.1.4) 下载 `PascalForge-v0.1.4-b13681-linux-x64-cuda12.6-sm61-full.tar.gz` 并解压（`tar -xzf ...`）。
+2. **补齐 CUDA 12.6 运行库（已装 CUDA 12.6–12.9 可跳过）**：运行 `./setup-cuda-runtime.sh`（国内可加 `--cn-mirror`）。
+3. **验证设备**：
+
+```bash
+export CUDA_DEVICE_ORDER=PCI_BUS_ID
+./llama-server --list-devices                           # 确认出现你的 Pascal CUDA 设备
+```
+
+也可直接一行命令自动安装：`curl -fsSL https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/install.sh | bash`。
+
+看到 `CUDA0: NVIDIA ...` 即安装成功，随后按原版 `llama.cpp` 正常使用 `llama-server` / `llama-cli` / `llama-bench` 即可；跑 Gemma 2/3/4 时建议加上 `-fa on -ctk q8_0 -ctv q8_0` 启用原生 `Q8_0` FlashAttention。
 
 > [!NOTE]
-> - 需 `PATH` 或同目录存在 CUDA 12.6+ 运行库（`cudart64_12.dll`、`cublas64_12.dll`、`cublasLt64_12.dll`，**勿配上游旧版 CUDA 12.4 `cudart`**）；已装 CUDA 12.6–12.9 Toolkit 通常已自动就绪。
-> - 插件已开启 `GGML_BACKEND_DL`，官方 CPU / CUDA 包均会自动加载。请配对 `b13681` 以保证 `ggml-base.dll` ABI 兼容。Linux 或 CUDA 12.0–12.4 用户请走下方方式二。
+> - **已有官方 `llama.cpp b13681`？** Release 页同时提供精简插件包（`ggml-cuda.dll` 26.7 MB / `libggml-cuda.so`），直接放入已有 `b13681` 目录即可。
+> - **勿配上游旧版 CUDA 12.4 `cudart`**；请使用系统 CUDA 12.6–12.9 或运行 `setup-cuda-runtime`。CUDA 12.0–12.4 或更旧 `glibc` 环境请走下方方式二。
 
 ### 方式二：一键脚本从源码编译（Windows / Linux，任意 CUDA 12.x）
 

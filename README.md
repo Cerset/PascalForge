@@ -75,25 +75,42 @@ To verify the files, run `sha256sum -c SHA256SUMS.txt` from the `PascalForge` ro
 
 ## Quick start
 
-### Option 1: Windows plug-and-play (no build required, ~53 MiB total)
+### Option 1: Prebuilt ready-to-run bundle (Windows & Linux x64, no build / no CUDA Toolkit required)
 
-Turn the official lightweight CPU build into a Pascal CUDA runtime (requires Windows x64, a Pascal-compatible NVIDIA driver, and CUDA 12.6–12.9 runtime libraries):
+Each bundle merges official `llama.cpp b13681` (MIT) with PascalForge's `sm_61` CUDA backend (`GGML_BACKEND_DL=ON`) and includes `setup-cuda-runtime` so users without the 3 GB CUDA Toolkit can auto-fetch only the 3 required CUDA 12.6 runtime libraries (`cudart` / `cublas` / `cublasLt`) from official NVIDIA PyPI wheels (SHA-256 verified, no Python needed).
 
-1. **Get host binaries**: Download `llama-b13681-bin-win-cpu-x64.zip` (26.5 MiB) from [llama.cpp `b13681`](https://github.com/ggml-org/llama.cpp/releases/tag/b13681) and extract it.
-2. **Drop in the plugin**: Download `PascalForge-v0.1.4-b13681-win-x64-cuda12.6-sm61-ggml-cuda.zip` (26.7 MiB) from the [`v0.1.4` Release](https://github.com/Cerset/PascalForge/releases/tag/v0.1.4) and place `ggml-cuda.dll` into the same folder.
-3. **Verify installation** (PowerShell):
+#### Windows x64 (Pascal GPU + R580-branch or Pascal-compatible driver)
+
+1. **Download & extract**: Get `PascalForge-v0.1.4-b13681-win-x64-cuda12.6-sm61-full.zip` (54.0 MiB) from the [`v0.1.4` Release](https://github.com/Cerset/PascalForge/releases/tag/v0.1.4) and extract it.
+2. **CUDA 12.6 runtime (only if you don't already have CUDA 12.6–12.9 Toolkit)**: Double-click `setup-cuda-runtime.bat` (or run `.\setup-cuda-runtime.ps1`; add `-CnMirror` in mainland China).
+3. **Verify & run** (PowerShell):
 
 ```powershell
 $env:CUDA_DEVICE_ORDER = 'PCI_BUS_ID'
-(Get-FileHash .\ggml-cuda.dll -Algorithm SHA256).Hash   # should start with 297DFD63 (PascalForge v0.1.4 b13681 plugin)
-.\llama-server.exe --list-devices                       # confirm your Pascal CUDA device appears (not 'none')
+(Get-FileHash .\ggml-cuda.dll -Algorithm SHA256).Hash   # starts with 297DFD63
+.\llama-server.exe --list-devices                       # confirm CUDA0 appears
 ```
 
-If the hash matches and `CUDA0: NVIDIA ...` appears, the plugin is active (the official CPU package ships no CUDA backend). Then run `llama-server.exe` or `llama-cli.exe` as usual; for Gemma 2/3/4, pass `-fa on -ctk q8_0 -ctv q8_0` to enable native `Q8_0` FlashAttention.
+Or run the one-line PowerShell installer: `irm https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/install.ps1 | iex`.
+
+#### Linux x64 (Ubuntu 22.04+ / glibc 2.35+, Pascal GPU + R580-branch or Pascal-compatible driver)
+
+1. **Download & extract**: Get `PascalForge-v0.1.4-b13681-linux-x64-cuda12.6-sm61-full.tar.gz` from the [`v0.1.4` Release](https://github.com/Cerset/PascalForge/releases/tag/v0.1.4) and extract it (`tar -xzf ...`).
+2. **CUDA 12.6 runtime (only if CUDA 12.6–12.9 runtime is not installed)**: Run `./setup-cuda-runtime.sh` (add `--cn-mirror` in mainland China).
+3. **Verify & run**:
+
+```bash
+export CUDA_DEVICE_ORDER=PCI_BUS_ID
+./llama-server --list-devices                           # confirm CUDA0 appears
+```
+
+Or run the one-line installer: `curl -fsSL https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/install.sh | bash`.
+
+After `--list-devices` shows your Pascal GPU, use `llama-server` / `llama-cli` / `llama-bench` exactly like upstream `llama.cpp`; for Gemma 2/3/4, pass `-fa on -ctk q8_0 -ctv q8_0` to enable native `Q8_0` FlashAttention.
 
 > [!NOTE]
-> - Requires CUDA 12.6+ runtime DLLs (`cudart64_12.dll`, `cublas64_12.dll`, `cublasLt64_12.dll`) on `PATH` or in the same folder (**do not** pair with the older upstream CUDA 12.4 `cudart` archive); installing CUDA 12.6–12.9 Toolkit usually puts these on `PATH` automatically.
-> - Built with `GGML_BACKEND_DL`, so official dynamic-loading CPU/CUDA builds pick it up automatically. Match `b13681` for guaranteed `ggml-base.dll` ABI compatibility. For Linux or CUDA 12.0–12.4, use Option 2 below.
+> - **Already have official `llama.cpp b13681`?** Lightweight plugin-only archives (`ggml-cuda.dll` 26.7 MiB / `libggml-cuda.so`) are also attached on the Release page — drop the library into your existing `b13681` folder.
+> - **Do not** pair with older upstream CUDA 12.4 `cudart` archives; use system CUDA 12.6–12.9 or run `setup-cuda-runtime`. For CUDA 12.0–12.4 or older glibc, use Option 2 below.
 
 ### Option 2: One-click build from source (Windows / Linux, any CUDA 12.x)
 
