@@ -1,6 +1,6 @@
 # Changelog
 
-`v0.1.4` targets [llama.cpp b13681](https://github.com/ggml-org/llama.cpp/commit/1d113fe07aaf9ab8cd2348b386df10c6df711374). `v0.1.0`–`v0.1.3` targeted [llama.cpp b13171](https://github.com/ggml-org/llama.cpp/commit/88405c1afe4557e6e90e078650d94d61a3a568aa). Historical logs use internal names.
+`v0.2.0` targets [llama.cpp b13707](https://github.com/ggml-org/llama.cpp/commit/6db905fd7330a1684474c418282effaf8f418a6a). `v0.1.4` targeted [llama.cpp b13681](https://github.com/ggml-org/llama.cpp/commit/1d113fe07aaf9ab8cd2348b386df10c6df711374). `v0.1.0`–`v0.1.3` targeted [llama.cpp b13171](https://github.com/ggml-org/llama.cpp/commit/88405c1afe4557e6e90e078650d94d61a3a568aa). Historical logs use internal names.
 
 | Version | Name in logs | Status and scope |
 |---|---|---|
@@ -9,7 +9,35 @@
 | `v0.1.1` | `v5` | Benchmarked build added CUDA Graphs and grouped MoE tiles. The public patch also included offset-view handling and architecture guards. |
 | `v0.1.2` | Same code as the public `v0.1.1` | Documentation, file names and checksums. All six patch contents stayed identical. |
 | `v0.1.3` | `v0.1.3` (logs use `candidate`) | MMVQ partial-block row bounds fix, standalone regression tests, full `CUDA0` backend pass (23,562/23,562) and [validation results](benchmarks/RELIABILITY.md). |
-| `v0.1.4` | `v0.1.4` (`b13681`) | Rebased onto `llama.cpp b13681` (`1d113fe0`). Replaces duplicated MMVQ K-loop with single-loop `max_row` tail clamping (`B3`), adapts `Q4_0` MMQ register blocking to `b13681`'s packed `GGML_CUDA_MMQ_SRAM_LAYOUT_Q4_0` layout, keeps fast single-level INT8 native `Q8_0` FA as default, and adds opt-in 2-term fixed-ratio residual DP4A prefill via `GGML_CUDA_SM61_FA_HIGH_PRECISION=1`. Unified `GGML_BACKEND_DL` DLL (`297dfd63…`) passed **25,561 / 25,561** unfiltered `CUDA0` tests and dropped directly into official `llama-b13681-bin-win-cpu-x64.zip`. |
+| `v0.1.4` | `v0.1.4` (`b13681`) | Rebased onto `llama.cpp b13681` (`1d113fe0`). Single-loop `B3` MMVQ tail clamping, packed `Q4_0` MMQ adaptation, opt-in `HP=1` native `Q8_0` FA prefill. Passed 25,561/25,561 unfiltered `CUDA0` tests. |
+| `v0.2.0` | `v0.2.0` (`b13707`, `e37b7fe`) | Rebased onto `llama.cpp b13707` (`6db905fd7`). Adds native `sm_61` direct-P2P/16B/4 MiB AllReduce, expanded native FA (`K8V8`/`K8V4`/`K4V4`, `D=64/128/256/512`, odd GQA, `mask==nullptr`, ragged `n_kv`, `D=256/512` F16 decode), multi-row K-quant/IQ4/Q8 `MMVQ` + 7-type MoE `group_tiles`, Pascal FP32 `conv2d` `cublasSgemm`, and edge-case hardening. Unified `GGML_BACKEND_DL` DLL (`ed2c6e16…`) passed **25,630/25,630** unfiltered `CUDA0`, **4,805/4,805** `HP=1` FA, **126/126 × 2** AllReduce, and verified drop-in compatibility from **Stable `v1.2.0` (`b13368`) through Nightly `b13727`**. |
+
+## v0.2.0
+
+- **Upstream rebase onto `llama.cpp b13707` (`6db905fd7330a1684474c418282effaf8f418a6a`)**:
+  - Unified standalone patch `patches/pascalforge-b13707-v0.2.0.patch` (`34` files in `ggml/`, `456,071 B`, pure LF, SHA-256 `deba56c4…`, forward/reverse `--whitespace=error` verified on clean `b13707`).
+  - Shipped Windows x64 dual-export DLL (`ggml_backend_init` + `ggml_backend_cuda_init`, commit `e37b7fe`, SHA-256 `ed2c6e1692a85e83977ac3f53b7b7f1b356fa4eb5cbd72c08e0a1506112a8667`) verified drop-in compatible across official Windows x64 CPU hosts: **Stable `v1.2.0` (`b13368`)**, **`b13707`**, and **Nightly `b13727`** (`--list-devices`, `llama-bench` `K8V8`/`F16`, and greedy `llama-completion` char-exact across all 3 hosts).
+- **Pascal `sm_61` Multi-GPU AllReduce (`allreduce.cu`)**:
+  - Native 16-byte (`int4`) loads/stores on `sm_61`, 4 MiB default chunked-kernel staging/threshold, 4-slot ring (`GGML_CUDA_AR_POOL_SIZE=4`), and `#if !defined(GGML_USE_HIP)` WDDM `cudaEventQuery` pre-pass before `cudaEventSynchronize`.
+  - Auto-detected bidirectional **kernel-only direct P2P** (`cudaDeviceCanAccessPeer`/`cudaDeviceEnablePeerAccess`, saves 32 MiB VRAM/GPU by skipping `dev_tmp`, avoids dual-P104 `cudaMemcpyPeerAsync` silent-loss hazard, with `GGML_CUDA_AR_NO_P2P=1` host-staged fallback).
+  - Verified `126/126` (`81` default + `36` 4 MiB edge + `9` FP32 edge, `ranks=identical`) in BOTH direct P2P (`1.15 GB/s` sustained) and host-staged (`0.76–0.78 GB/s`).
+  - Gemma 4 26B QAT `-sm tensor` `K8V4` (`-ts 51/49 -b 1024 -ub 256 -fa 1`, `e37b7fe` vs pre-Wave-2 hardening snapshot `be3c4e0`): **`pp512@0K` `+22.36%`** (`490.7 → 600.4 t/s`), **`pp512@32K` `+13.63%`** (`310.0 → 352.2 t/s`), `tg128` `+0.10%` (`58.25 → 58.31 t/s`) / `-0.01%` (`50.47 → 50.47 t/s`).
+- **Expanded Native `sm_61` FlashAttention (`fattn-tile-dp4a-sm61.cuh`, `fattn.cu`)**:
+  - Added native `D=64` DP4A FA (`K8V8`/`K8V4`/`K4V4`, `HP=0/1`, decode & prefill), odd-GQA head-bounds padding (`gqa_ratio = 3, 5, 7, ...`), `mask == nullptr` & ragged `n_kv` (`n_kv % 32 != 0`) support, `D=256` `GQA=4/8` tiles, `D=256 HP=1` SMEM reduction (`<= 23.0 KiB` for 2 blocks/SM), and native `sm_61` `F16`-KV decode for `D=256/512` (with stock `fattn-tile`/`fattn-vec` kept for `F16` prefill and `D=64/128` `F16` decode).
+  - Restored `REG:80` footprint on `D=128 ncols2=2` `decode_fp32q` (`Qwen3-0.6B K8V8` **9/9 points positive `+0.13%..+2.86%`** on `e37b7fe` vs `be3c4e0`) and register softmax in `d512_ncols8`.
+  - Measured on internal snapshot `5cf5a7a` vs `be3c4e0`: Gemma 4 26B `F16 -sm layer` `tg128` **`+2.24%` @16K / `+4.42%` @32K** (`pp512` `-0.32%..+0.25%`); `fa_swa_f16` `1.000×–1.544×`; `fa_d64_f16_odd` up to **`4.027×`** (`D=64` decode **`1.39×–1.56×`**, `D=512 F16` decode `1.23×`; 2 minor `D=64` quantized `nb=512` prefill cases `0.967×–0.976×`).
+- **K-quant / IQ4 / Q8 Multi-Row `MMVQ` (`mmvq.cu`), 7-Type MoE `group_tiles` (`mmq.cu`), BF16 cuBLAS (`mm.cu`), FP32 `conv2d` (`conv2d.cu`)**:
+  - Enabled `rpb=4` + `full_rows` bounds elimination for `Q4_K`/`Q5_K`/`Q6_K`/`Q8_0`/`IQ4_NL`/`IQ4_XS` on unfused large grids (`m >= 4096`, single & grouped MMVQ) and unfused MoE `n <= 4`: **`1.150×–1.235×`** at `n=1` (`Q4_K 1.235×`, `IQ4_NL 1.222×`, `IQ4_XS 1.218×`, `Q5_K 1.206×`, `Q8_0 1.196×`, `Q6_K 1.150×`) and **`1.081×–1.206×`** at `n=2` (`e37b7fe` vs `be3c4e0`); MoE up to **`1.888×`** (`5cf5a7a` vs `be3c4e0`, 4 minor `n=8` cases `0.955×–0.975×`).
+  - Unlocked `mmq_group_sm61_tiles` for all 7 validated types (`Q4_0`, `Q4_K`, `Q5_K`, `Q6_K`, `Q8_0`, `IQ4_XS`, `IQ4_NL`) and lowered NVIDIA `sm_61` BF16→F32 cuBLAS threshold from `128` to `8`.
+  - Added thresholded FP32 `cublasSgemm` (`1×1` pointwise + chunked `im2col`) on `sm_61` in `conv2d.cu` (`0/39` regressions, **`0.996×–2.007×`** measured on `5cf5a7a` vs `be3c4e0`).
+- **Hardening & Diagnostics**:
+  - `mmvf.cu`: Gated `mul_mat_vec_f_f32_warp_rows` strictly to `sm_61`, guarded thin matrices (`!(nrows <= 8 && ncols >= 4096)`), removed `__restrict__` on `x_bias`, switched to `GGML_CUDA_RESTRICT` + PDL sync/lc.
+  - Tightened 32-bit `fastdiv` bounds `UINT32_MAX → INT32_MAX` (`unary.cu`, `set-rows.cu`); added F32 `dst` guard/assert in `mmq-few.cu`; guarded 2-term residual `inv_d_lo` with `d_lo >= FLT_MIN` (`fattn-tile-dp4a-sm61.cuh`); fixed `static inline` `-Wunused-function`, `GGML_CUDA_ASSUME`, odd-GQA `dp4a_sm61_prefer_vec`, `GGML_CUDA_DISABLE_SM61_MOE_TILES` `atoi != 0`, and startup `GGML_LOG_WARN` if a `sm_61` GPU runs a build lacking `sm_61` codegen.
+- **Verification Summary on Shipped DLL (`e37b7fe` / `ed2c6e16…`, Windows x64, dual P104-100, CUDA 12.6)**:
+  - `cuobjdump --dump-resource-usage`: **788/788** custom `sm_61` kernels **0 spills** (`STACK:0 LOCAL:0`, `max_SMEM = 46,080 B <= 48 KiB`), 0 new/worse spills across all 6,992 functions. Note: clean NVCC builds emit `#550-D` on `lop3-sm61.cuh:77` (`tmp` set-but-unused in inline PTX); 0 warnings in all other modified/added files.
+  - `test-backend-ops -b CUDA0`: **25,630 / 25,630 PASS** (unfiltered `HP=0`) and **4,805 / 4,805 PASS** (`FLASH_ATTN_EXT HP=1`); **6/6** FP64 FA probes `0/45 FAILED`; `test-mmvq-tail` **80/80 PASS**.
+  - Independent targeted checks: K8V4 `67/67 × 4` (`CUDA0`/`CUDA1` × `HP=0/1`), AllReduce `126/126 × 2`, grouped MMVQ `72/72`, K8V4 offset-view `40/40 × 2`, and 3-slot Gemma 4 26B QAT 64K unified KV server stress (concurrent cancel + 32,169-tok recall).
+  - Gemma 4 26B 3-chunk KLD (vs historical `b13603` F16 reference, `c=2048, b=1024, ub=256, HP=0`, summary-identical to `be3c4e0`): `F16` `58.921263 / 0.102034 / 88.237%`, `K8V8` (default) `60.734425 / 0.117779 / 87.260%`, `K8V4` (optional VRAM-saving) `61.161384 / 0.196370 / 82.633%`.
 
 ## v0.1.4
 

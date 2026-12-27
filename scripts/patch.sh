@@ -1,20 +1,31 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# PascalForge One-Line In-Place Patcher for Linux x64 (v0.1.4 / llama.cpp b13681, sm_61)
+# PascalForge One-Line In-Place Patcher for Linux x64 (v0.2.0 / llama.cpp b13707, sm_61)
+# Verified ABI-compatible with official llama.cpp Stable v1.2.0 (b13368) through Nightly b13727.
 #
 # Usage inside an existing llama.cpp directory:
 #   curl -fsSL https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/patch.sh | bash
 #
 # Optional env vars:
-#   PASCALFORGE_CN_MIRROR=1   # Use Tsinghua PyPI mirror for CUDA 12.6 runtime libs
-#   PASCALFORGE_VERSION=v0.1.4
+#   PASCALFORGE_CN_MIRROR=1          # Use Tsinghua PyPI mirror for CUDA 12.6 runtime libs
+#   PASCALFORGE_VERSION=v0.2.0       # Override release tag
+#   PASCALFORGE_LOCAL_ARCHIVE=/path  # Use a local .tar.gz instead of downloading
 
 set -euo pipefail
 
-VERSION="${PASCALFORGE_VERSION:-v0.1.4}"
-LLAMA_TAG="b13681"
+VERSION="${PASCALFORGE_VERSION:-v0.2.0}"
+if [[ -n "${PASCALFORGE_LLAMA_TAG:-}" ]]; then
+    LLAMA_TAG="${PASCALFORGE_LLAMA_TAG}"
+elif [[ "${VERSION}" == "v0.1.4" ]]; then
+    LLAMA_TAG="b13681"
+else
+    LLAMA_TAG="b13707"
+fi
 CN_MIRROR="${PASCALFORGE_CN_MIRROR:-0}"
+LOCAL_ARCHIVE="${PASCALFORGE_LOCAL_ARCHIVE:-}"
 TARGET_DIR="${PWD}"
+VERIFIED_MIN_BUILD=13368
+VERIFIED_MAX_BUILD=13727
 
 PLUG_TGZ="PascalForge-${VERSION}-${LLAMA_TAG}-linux-x64-cuda12.6-sm61-libggml-cuda.tar.gz"
 FULL_TGZ="PascalForge-${VERSION}-${LLAMA_TAG}-linux-x64-cuda12.6-sm61-full.tar.gz"
@@ -54,6 +65,21 @@ if [[ ! -f "${TARGET_DIR}/llama-server" && ! -f "${TARGET_DIR}/llama-cli" && ! -
     fi
 else
     echo "[MODE] Existing llama.cpp detected in ${TARGET_DIR} -> patching in place"
+    if [[ -x "${TARGET_DIR}/llama-server" ]]; then
+        VER_LINE="$("${TARGET_DIR}/llama-server" --version 2>&1 | grep -m1 'version:' || true)"
+        if [[ -n "${VER_LINE}" ]]; then
+            echo "[INFO] Host ${VER_LINE}"
+            HOST_BUILD="$(echo "${VER_LINE}" | sed -nE 's/.*build[[:space:]]+([0-9]+).*/\1/p')"
+            if [[ -z "${HOST_BUILD}" ]]; then
+                HOST_BUILD="$(echo "${VER_LINE}" | sed -nE 's/.*version:[[:space:]]*([0-9]+)([^.0-9]|$).*/\1/p')"
+            fi
+            if [[ -n "${HOST_BUILD}" && "${HOST_BUILD}" -ge "${VERIFIED_MIN_BUILD}" && "${HOST_BUILD}" -le "${VERIFIED_MAX_BUILD}" ]]; then
+                echo "[OK] Host build b${HOST_BUILD} is within verified ABI range (Stable v1.2.0/b${VERIFIED_MIN_BUILD} .. Nightly b${VERIFIED_MAX_BUILD})."
+            else
+                echo "[WARN] Host build differs from verified range (b${VERIFIED_MIN_BUILD}..b${VERIFIED_MAX_BUILD}); will verify load and auto-rollback on ABI mismatch." >&2
+            fi
+        fi
+    fi
 fi
 
 TMP_DIR="$(mktemp -d)"
@@ -68,19 +94,46 @@ if [[ "${MODE}" == "patch" && -f "${TARGET_DIR}/libggml-cuda.so" ]]; then
     echo "[BACKUP] Saved previous libggml-cuda.so -> libggml-cuda.so.bak"
 fi
 
-if [[ "${MODE}" == "full" ]]; then
+if [[ -n "${LOCAL_ARCHIVE}" ]]; then
+    PKG_PATH="${LOCAL_ARCHIVE}"
+    echo "[STEP] Using local archive: ${PKG_PATH}"
+elif [[ "${MODE}" == "full" ]]; then
+    PKG_PATH="${TMP_DIR}/${FULL_TGZ}"
     echo "[STEP] Downloading ${FULL_TGZ}..."
-    curl -fL --retry 3 -o "${TMP_DIR}/${FULL_TGZ}" "${REL_BASE}/${FULL_TGZ}"
-    tar -xzf "${TMP_DIR}/${FULL_TGZ}" -C "${TARGET_DIR}"
+    curl -fL --retry 3 -o "${PKG_PATH}" "${REL_BASE}/${FULL_TGZ}"
 else
+    PKG_PATH="${TMP_DIR}/${PLUG_TGZ}"
     echo "[STEP] Downloading ${PLUG_TGZ}..."
-    curl -fL --retry 3 -o "${TMP_DIR}/${PLUG_TGZ}" "${REL_BASE}/${PLUG_TGZ}"
-    mkdir -p "${TMP_DIR}/plug"
-    tar -xzf "${TMP_DIR}/${PLUG_TGZ}" -C "${TMP_DIR}/plug"
-    SO_SRC="$(find "${TMP_DIR}/plug" -name 'libggml-cuda.so*' -type f | head -n1)"
+    curl -fL --retry 3 -o "${PKG_PATH}" "${REL_BASE}/${PLUG_TGZ}"
+fi
+
+mkdir -p "${TMP_DIR}/extract"
+tar -xzf "${PKG_PATH}" -C "${TMP_DIR}/extract"
+
+SUMS_FILE="${TMP_DIR}/extract/SHA256SUMS.txt"
+if [[ ! -f "${SUMS_FILE}" ]]; then
+    echo "[ERROR] Archive missing SHA256SUMS.txt; refusing unverified libggml-cuda.so." >&2
+    exit 1
+fi
+EXPECTED_SO_SHA="$(awk '$2 == "libggml-cuda.so" { print tolower($1); exit }' "${SUMS_FILE}")"
+if [[ -z "${EXPECTED_SO_SHA}" ]]; then
+    echo "[ERROR] SHA256SUMS.txt missing libggml-cuda.so entry." >&2
+    exit 1
+fi
+
+SO_SRC="$(find "${TMP_DIR}/extract" -name 'libggml-cuda.so*' -type f | head -n1)"
+ACTUAL_SO_SHA="$(sha256sum "${SO_SRC}" | awk '{ print tolower($1) }')"
+if [[ "${ACTUAL_SO_SHA}" != "${EXPECTED_SO_SHA}" ]]; then
+    echo "[ERROR] libggml-cuda.so SHA-256 mismatch (expected ${EXPECTED_SO_SHA}, got ${ACTUAL_SO_SHA})." >&2
+    exit 1
+fi
+
+if [[ "${MODE}" == "full" ]]; then
+    cp -a "${TMP_DIR}/extract/." "${TARGET_DIR}/"
+else
     cp -f "${SO_SRC}" "${TARGET_DIR}/libggml-cuda.so"
 fi
-echo "[OK] Installed libggml-cuda.so"
+echo "[OK] Installed & verified libggml-cuda.so (SHA-256: ${ACTUAL_SO_SHA:0:16}...)"
 
 # Ensure CUDA 12.6-12.9 runtime libs
 has_cuda126() {
@@ -142,9 +195,9 @@ if [[ -x "${TARGET_DIR}/llama-server" ]]; then
     if echo "${OUT}" | grep -q 'CUDA0:'; then
         echo ""
         echo "[SUCCESS] PascalForge ${VERSION} is active in ${TARGET_DIR}!"
-        echo "Use ./llama-server / ./llama-cli as usual (for Gemma 2/3/4, add: -fa on -ctk q8_0 -ctv q8_0)."
+        echo "Use ./llama-server / ./llama-cli as usual (Gemma 2/3/4 default: -fa on -ctk q8_0 -ctv q8_0; optional VRAM-saving: -ctv q4_0)."
     else
-        echo "[WARN] CUDA0 not detected (likely ggml-base.so ABI mismatch with your llama.cpp version)." >&2
+        echo "[WARN] CUDA0 not detected (likely libggml-base.so ABI mismatch with your llama.cpp version)." >&2
         if [[ "${MODE}" == "patch" ]]; then
             if [[ -n "${BAK_SO}" && -f "${BAK_SO}" ]]; then
                 cp -f "${BAK_SO}" "${TARGET_DIR}/libggml-cuda.so"

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
-# PascalForge One-Line In-Place Patcher for Windows x64 (v0.1.4 / llama.cpp b13681, sm_61)
+# PascalForge One-Line In-Place Patcher for Windows x64 (v0.2.0 / llama.cpp b13707, sm_61)
+# Verified drop-in ABI compatible with official llama.cpp Stable v1.2.0 (b13368) through Nightly b13727.
 #
 # Usage inside an existing llama.cpp directory (PowerShell):
 #   irm https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/patch.ps1 | iex
@@ -7,7 +8,7 @@
 # Optional env vars (work cleanly with `irm ... | iex`):
 #   $env:PASCALFORGE_CN_MIRROR = '1'                  # Use Tsinghua PyPI mirror for CUDA 12.6 DLLs
 #   $env:PASCALFORGE_PROXY     = 'http://127.0.0.1:...' # Optional HTTP proxy
-#   $env:PASCALFORGE_VERSION   = 'v0.1.4'             # Override release tag
+#   $env:PASCALFORGE_VERSION   = 'v0.2.0'             # Override release tag
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -15,14 +16,39 @@ $ErrorActionPreference = 'Stop'
 function Invoke-PascalForgePatch {
     param(
         [string]$TargetDir   = (Get-Location).Path,
-        [string]$Version     = $(if ($env:PASCALFORGE_VERSION) { $env:PASCALFORGE_VERSION } else { 'v0.1.4' }),
-        [string]$LlamaTag    = 'b13681',
+        [string]$Version     = $(if ($env:PASCALFORGE_VERSION) { $env:PASCALFORGE_VERSION } else { 'v0.2.0' }),
+        [string]$LlamaTag    = '',
         [switch]$CnMirror    = ($env:PASCALFORGE_CN_MIRROR -eq '1'),
         [string]$Proxy       = $(if ($env:PASCALFORGE_PROXY) { $env:PASCALFORGE_PROXY } else { '' }),
         [string]$LocalZip    = ''
     )
 
-    $ExpectedDllSha256 = '297dfd63b558eff195b2d6c880a9678aa99bdc771508d27c77b796b86275f24d'
+    $KnownReleases = @{
+        'v0.2.0' = @{
+            LlamaTag  = 'b13707'
+            DllSha256 = 'ed2c6e1692a85e83977ac3f53b7b7f1b356fa4eb5cbd72c08e0a1506112a8667'
+            MinBuild  = 13368
+            MaxBuild  = 13727
+            PlugMB    = '37 MB'
+        }
+        'v0.1.4' = @{
+            LlamaTag  = 'b13681'
+            DllSha256 = '297dfd63b558eff195b2d6c880a9678aa99bdc771508d27c77b796b86275f24d'
+            MinBuild  = 13368
+            MaxBuild  = 13681
+            PlugMB    = '27 MB'
+        }
+    }
+
+    $ReleaseInfo = if ($KnownReleases.ContainsKey($Version)) { $KnownReleases[$Version] } else { $null }
+    if (-not $LlamaTag) {
+        $LlamaTag = if ($ReleaseInfo) { $ReleaseInfo.LlamaTag } else { 'b13707' }
+    }
+    $ExpectedDllSha256 = if ($ReleaseInfo) { $ReleaseInfo.DllSha256 } else { '' }
+    $VerifiedMinBuild  = if ($ReleaseInfo) { $ReleaseInfo.MinBuild } else { 13368 }
+    $VerifiedMaxBuild  = if ($ReleaseInfo) { $ReleaseInfo.MaxBuild } else { 13727 }
+    $PlugSizeHint      = if ($ReleaseInfo) { $ReleaseInfo.PlugMB } else { '~37 MB' }
+
     $PluginZipName     = "PascalForge-$Version-$LlamaTag-win-x64-cuda12.6-sm61-ggml-cuda.zip"
     $FullZipName       = "PascalForge-$Version-$LlamaTag-win-x64-cuda12.6-sm61-full.zip"
     $ReleaseBase       = "https://github.com/Cerset/PascalForge/releases/download/$Version"
@@ -116,19 +142,31 @@ function Invoke-PascalForgePatch {
         }
     }
 
-    Write-Host "============================================================" -ForegroundColor Cyan
-    Write-Host "  PascalForge $Version ($LlamaTag, sm_61) Patcher" -ForegroundColor Cyan
-    function Invoke-NativeCapture {
-        param([string]$Exe, [string[]]$ArgList)
-        $prev = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
+    function Get-ExpectedDllHashFromZip {
+        param([string]$ZipPath)
+        $z = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
         try {
-            return (& $Exe @ArgList 2>&1 | ForEach-Object { "$_" })
+            $e = $z.Entries | Where-Object { $_.Name -ieq 'SHA256SUMS.txt' } | Select-Object -First 1
+            if (-not $e) { return '' }
+            $sr = New-Object System.IO.StreamReader($e.Open())
+            try {
+                while (-not $sr.EndOfStream) {
+                    $line = $sr.ReadLine()
+                    if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?ggml-cuda\.dll\s*$') {
+                        return $Matches[1].ToLowerInvariant()
+                    }
+                }
+            } finally {
+                $sr.Dispose()
+            }
+            return ''
         } finally {
-            $ErrorActionPreference = $prev
+            $z.Dispose()
         }
     }
 
+    Write-Host "============================================================" -ForegroundColor Cyan
+    Write-Host "  PascalForge $Version ($LlamaTag, sm_61) Patcher" -ForegroundColor Cyan
     Write-Host "============================================================" -ForegroundColor Cyan
 
     # 1. GPU pre-check
@@ -168,8 +206,20 @@ function Invoke-PascalForgePatch {
             $verLine = (Invoke-NativeCapture $srv @('--version') | Select-String 'version:' | Select-Object -First 1)
             if ($verLine) {
                 Write-Host "[INFO] Host $verLine"
-                if ($verLine -notmatch ($LlamaTag -replace '^b', '')) {
-                    Write-Warning "Host build differs from $LlamaTag. Will test compatibility after patching and auto-rollback if ABI does not match."
+                $hostBuild = $null
+                if ("$verLine" -match 'build\s+(\d+)') {
+                    $hostBuild = [int]$Matches[1]
+                } elseif ("$verLine" -match 'version:\s*(\d+)(?![\.\d])') {
+                    $hostBuild = [int]$Matches[1]
+                }
+                if ($null -ne $hostBuild) {
+                    if ($hostBuild -ge $VerifiedMinBuild -and $hostBuild -le $VerifiedMaxBuild) {
+                        Write-Host "[OK] Host build b$hostBuild is within verified ABI range (Stable v1.2.0/b$VerifiedMinBuild .. Nightly b$VerifiedMaxBuild)." -ForegroundColor Green
+                    } else {
+                        Write-Warning "Host build b$hostBuild is outside the verified ABI range (b$VerifiedMinBuild .. b$VerifiedMaxBuild). Will test loading after patching and auto-rollback if ABI does not match."
+                    }
+                } else {
+                    Write-Warning "Could not parse host build number. Will test loading after patching and auto-rollback if ABI does not match."
                 }
             }
         }
@@ -189,7 +239,7 @@ function Invoke-PascalForgePatch {
         if ($mode -eq 'patch' -and (Test-Path -LiteralPath $dllPath)) {
             $hadOldDll = $true
             $oldHash = (Get-FileHash -LiteralPath $dllPath -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($oldHash -ne $ExpectedDllSha256) {
+            if (-not $ExpectedDllSha256 -or $oldHash -ne $ExpectedDllSha256) {
                 $bakPath = Join-Path $TargetDir 'ggml-cuda.dll.bak'
                 if (Test-Path -LiteralPath $bakPath) {
                     $bakPath = Join-Path $TargetDir ("ggml-cuda.dll.bak." + (Get-Date -Format 'yyyyMMddHHmmss'))
@@ -211,9 +261,16 @@ function Invoke-PascalForgePatch {
             }
         } else {
             $pkgPath = Join-Path $tmpDir $PluginZipName
-            Write-Host "[STEP] Downloading $PluginZipName (~26.7 MB)..."
+            Write-Host "[STEP] Downloading $PluginZipName ($PlugSizeHint)..."
             if (-not (Download-File -Url "$ReleaseBase/$PluginZipName" -OutFile $pkgPath)) {
                 throw "Failed to download $ReleaseBase/$PluginZipName"
+            }
+        }
+
+        if (-not $ExpectedDllSha256) {
+            $ExpectedDllSha256 = Get-ExpectedDllHashFromZip -ZipPath $pkgPath
+            if (-not $ExpectedDllSha256) {
+                throw "Cannot verify ggml-cuda.dll SHA-256 for unknown version '$Version' (no known hash and no SHA256SUMS.txt in archive)."
             }
         }
 
@@ -231,10 +288,17 @@ function Invoke-PascalForgePatch {
         }
 
         $actualDllHash = (Get-FileHash -LiteralPath $dllPath -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($Version -eq 'v0.1.4' -and $actualDllHash -ne $ExpectedDllSha256) {
+        if ($actualDllHash -ne $ExpectedDllSha256) {
+            if ($mode -eq 'patch') {
+                if ($bakPath -and (Test-Path -LiteralPath $bakPath)) {
+                    Copy-Item -LiteralPath $bakPath -Destination $dllPath -Force
+                } elseif (-not $hadOldDll) {
+                    Remove-Item -LiteralPath $dllPath -Force -ErrorAction SilentlyContinue
+                }
+            }
             throw "ggml-cuda.dll SHA-256 mismatch! Expected $ExpectedDllSha256, got $actualDllHash"
         }
-        Write-Host "[OK] Installed ggml-cuda.dll (SHA-256: $($actualDllHash.Substring(0, 16))...)" -ForegroundColor Green
+        Write-Host "[OK] Installed & verified ggml-cuda.dll (SHA-256: $($actualDllHash.Substring(0, 16))...)" -ForegroundColor Green
 
         # 5. Ensure CUDA 12.6-12.9 runtime DLLs (handle stale local CUDA 12.4 DLLs too!)
         $localCudart = Join-Path $TargetDir 'cudart64_12.dll'
@@ -299,7 +363,7 @@ function Invoke-PascalForgePatch {
             $devOut | ForEach-Object { Write-Host "  $_" }
             if (($devOut | Out-String) -match 'CUDA0:') {
                 Write-Host "`n[SUCCESS] PascalForge $Version is active in $TargetDir!" -ForegroundColor Green
-                Write-Host "Use llama-server.exe / llama-cli.exe as usual (for Gemma 2/3/4, add: -fa on -ctk q8_0 -ctv q8_0)." -ForegroundColor Cyan
+                Write-Host "Use llama-server.exe / llama-cli.exe as usual (Gemma 2/3/4 default: -fa on -ctk q8_0 -ctv q8_0; optional VRAM-saving: -ctv q4_0)." -ForegroundColor Cyan
             } else {
                 Write-Warning "CUDA0 was NOT detected after patching (likely ggml-base.dll ABI mismatch with your llama.cpp version, or driver issue)."
                 if ($mode -eq 'patch') {
@@ -309,7 +373,7 @@ function Invoke-PascalForgePatch {
                     } elseif (-not $hadOldDll) {
                         Remove-Item -LiteralPath $dllPath -Force -ErrorAction SilentlyContinue
                     }
-                    Write-Host "Tip: Either update your llama.cpp to $LlamaTag, or download $FullZipName from Releases." -ForegroundColor Yellow
+                    Write-Host "Tip: Use official llama.cpp Stable v1.2.0 (b13368) through Nightly b13727, or download $FullZipName from Releases." -ForegroundColor Yellow
                 }
                 exit 1
             }
