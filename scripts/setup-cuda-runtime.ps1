@@ -160,7 +160,8 @@ if ($needDownload) {
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("pf-cuda126-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
-    New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+    $stageDir = Join-Path $tmpDir 'cuda-stage'
+    New-Item -ItemType Directory -Force -Path $tmpDir, $stageDir | Out-Null
 
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -169,12 +170,12 @@ if ($needDownload) {
             $whlPath = Join-Path $tmpDir $w.Name
             Write-Host "[STEP] Downloading $($w.Name) ($($w.SizeMB))..."
             if (-not (Download-File -Url $url -OutFile $whlPath)) {
-                throw "Download failed for $($w.Name)"
+                throw "Download failed for $($w.Name) (existing files were not modified)"
             }
 
             $actualHash = (Get-FileHash -LiteralPath $whlPath -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($actualHash -ne $w.Sha256) {
-                throw "SHA-256 mismatch for $($w.Name)! Expected $($w.Sha256), got $actualHash"
+                throw "SHA-256 mismatch for $($w.Name)! Expected $($w.Sha256), got $actualHash (existing files were not modified)"
             }
             Write-Host "[OK] Verified SHA-256: $($actualHash.Substring(0, 16))..." -ForegroundColor Green
 
@@ -183,13 +184,18 @@ if ($needDownload) {
                 foreach ($dllName in $w.Extract) {
                     $entry = $zip.Entries | Where-Object { $_.Name -ieq $dllName } | Select-Object -First 1
                     if (-not $entry) { throw "Could not find $dllName inside $($w.Name)" }
-                    $destPath = Join-Path $TargetDir $dllName
-                    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $destPath, $true)
-                    Write-Host "[OK] Extracted $dllName ($([math]::Round($entry.Length / 1MB, 2)) MB)" -ForegroundColor Green
+                    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $stageDir $dllName), $true)
+                    Write-Host "[OK] Staged $dllName ($([math]::Round($entry.Length / 1MB, 2)) MB)" -ForegroundColor Green
                 }
             } finally {
                 $zip.Dispose()
             }
+        }
+
+        # Commit all 3 verified DLLs into TargetDir only after all wheels succeeded
+        foreach ($dll in $RequiredDlls) {
+            Copy-Item -LiteralPath (Join-Path $stageDir $dll) -Destination (Join-Path $TargetDir $dll) -Force
+            Write-Host "[OK] Installed $dll" -ForegroundColor Green
         }
     } finally {
         Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue

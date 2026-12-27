@@ -201,6 +201,7 @@ function Invoke-PascalForgePatch {
                 (Test-Path -LiteralPath (Join-Path $TargetDir 'ggml-base.dll'))
 
     $mode = 'patch'
+    $createTargetDirOnCommit = $false
     if (-not $hasLlama) {
         $items = @(Get-ChildItem -LiteralPath $TargetDir -Force -ErrorAction SilentlyContinue)
         if ($items.Count -eq 0) {
@@ -209,7 +210,18 @@ function Invoke-PascalForgePatch {
         } else {
             $mode = 'full'
             $TargetDir = Join-Path $TargetDir "PascalForge-$Version-$LlamaTag"
-            New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
+            if (Test-Path -LiteralPath $TargetDir) {
+                $existingItem = Get-Item -LiteralPath $TargetDir -Force
+                if (-not $existingItem.PSIsContainer) {
+                    throw "Target path '$TargetDir' already exists as a file. Refusing to overwrite existing files."
+                }
+                $subItems = @(Get-ChildItem -LiteralPath $TargetDir -Force -ErrorAction SilentlyContinue)
+                if ($subItems.Count -gt 0) {
+                    throw "Target folder '$TargetDir' already exists and is not empty. Refusing to overwrite existing files. To update an existing install in place, cd into '$TargetDir' first; otherwise rename/remove it or run from another folder."
+                }
+            } else {
+                $createTargetDirOnCommit = $true
+            }
             Write-Host "[MODE] No llama.cpp found in current folder -> installing full bundle into: $TargetDir" -ForegroundColor Yellow
         }
     } else {
@@ -239,30 +251,47 @@ function Invoke-PascalForgePatch {
     }
 
     $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("pf-patch-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
-    New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+    $pkgStageDir  = Join-Path $tmpDir 'pkg-stage'
+    $cudaStageDir = Join-Path $tmpDir 'cuda-stage'
+    New-Item -ItemType Directory -Force -Path $tmpDir, $pkgStageDir, $cudaStageDir | Out-Null
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
     $dllPath = Join-Path $TargetDir 'ggml-cuda.dll'
     $bakPath = $null
     $hadOldDll = $false
+    $cudaBackups = @{}
+    $installedCudaDlls = New-Object System.Collections.Generic.List[string]
+    $dllModified = $false
 
-    try {
-        # 3. Backup existing ggml-cuda.dll if present
-        if ($mode -eq 'patch' -and (Test-Path -LiteralPath $dllPath)) {
-            $hadOldDll = $true
-            $oldHash = (Get-FileHash -LiteralPath $dllPath -Algorithm SHA256).Hash.ToLowerInvariant()
-            if (-not $ExpectedDllSha256 -or $oldHash -ne $ExpectedDllSha256) {
-                $bakPath = Join-Path $TargetDir 'ggml-cuda.dll.bak'
-                if (Test-Path -LiteralPath $bakPath) {
-                    $bakPath = Join-Path $TargetDir ("ggml-cuda.dll.bak." + (Get-Date -Format 'yyyyMMddHHmmss'))
-                }
-                Copy-Item -LiteralPath $dllPath -Destination $bakPath -Force
-                Write-Host "[BACKUP] Saved previous ggml-cuda.dll -> $(Split-Path $bakPath -Leaf)"
+    function Restore-TargetState {
+        if ($mode -ne 'patch') { return }
+        if ($dllModified) {
+            if ($bakPath -and (Test-Path -LiteralPath $bakPath)) {
+                Copy-Item -LiteralPath $bakPath -Destination $dllPath -Force
+                Write-Warning "Auto-restored your previous ggml-cuda.dll from $(Split-Path $bakPath -Leaf)."
+            } elseif (-not $hadOldDll) {
+                Remove-Item -LiteralPath $dllPath -Force -ErrorAction SilentlyContinue
+                Write-Warning "Removed newly installed ggml-cuda.dll."
             }
         }
+        foreach ($d in $installedCudaDlls) {
+            $p = Join-Path $TargetDir $d
+            if (-not $cudaBackups.ContainsKey($d)) {
+                Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
+            }
+        }
+        foreach ($d in $cudaBackups.Keys) {
+            $bakFile = $cudaBackups[$d]
+            if (Test-Path -LiteralPath $bakFile) {
+                Move-Item -LiteralPath $bakFile -Destination (Join-Path $TargetDir $d) -Force
+                Write-Warning "Restored previous $d from $(Split-Path $bakFile -Leaf)."
+            }
+        }
+    }
 
-        # 4. Obtain and install package
+    try {
+        # 3. Stage & verify package completely in temp dir BEFORE modifying TargetDir
         if ($LocalZip) {
             $pkgPath = $LocalZip
             Write-Host "[STEP] Using local archive: $pkgPath"
@@ -288,47 +317,36 @@ function Invoke-PascalForgePatch {
         }
 
         if ($mode -eq 'full') {
-            Expand-Archive -LiteralPath $pkgPath -DestinationPath $TargetDir -Force
+            Expand-Archive -LiteralPath $pkgPath -DestinationPath $pkgStageDir -Force
+            $stagedDllPath = Join-Path $pkgStageDir 'ggml-cuda.dll'
+            if (-not (Test-Path -LiteralPath $stagedDllPath)) {
+                throw "ggml-cuda.dll not found inside archive"
+            }
         } else {
+            $stagedDllPath = Join-Path $pkgStageDir 'ggml-cuda.dll'
             $zip = [System.IO.Compression.ZipFile]::OpenRead($pkgPath)
             try {
                 $entry = $zip.Entries | Where-Object { $_.Name -ieq 'ggml-cuda.dll' } | Select-Object -First 1
                 if (-not $entry) { throw "ggml-cuda.dll not found inside archive" }
-                [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dllPath, $true)
+                [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $stagedDllPath, $true)
             } finally {
                 $zip.Dispose()
             }
         }
 
-        $actualDllHash = (Get-FileHash -LiteralPath $dllPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $actualDllHash = (Get-FileHash -LiteralPath $stagedDllPath -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($actualDllHash -ne $ExpectedDllSha256) {
-            if ($mode -eq 'patch') {
-                if ($bakPath -and (Test-Path -LiteralPath $bakPath)) {
-                    Copy-Item -LiteralPath $bakPath -Destination $dllPath -Force
-                } elseif (-not $hadOldDll) {
-                    Remove-Item -LiteralPath $dllPath -Force -ErrorAction SilentlyContinue
-                }
-            }
             throw "ggml-cuda.dll SHA-256 mismatch! Expected $ExpectedDllSha256, got $actualDllHash"
         }
-        Write-Host "[OK] Installed & verified ggml-cuda.dll (SHA-256: $($actualDllHash.Substring(0, 16))...)" -ForegroundColor Green
+        Write-Host "[OK] Verified staged ggml-cuda.dll (SHA-256: $($actualDllHash.Substring(0, 16))...)" -ForegroundColor Green
 
-        # 5. Ensure CUDA 12.6-12.9 runtime DLLs (handle stale local CUDA 12.4 DLLs too!)
+        # 4. Stage & verify CUDA 12.6-12.9 runtime DLLs BEFORE touching existing TargetDir files
         $localCudart = Join-Path $TargetDir 'cudart64_12.dll'
         $localHasOldCuda = (Test-Path -LiteralPath $localCudart) -and (-not (Test-Cuda126Dll $localCudart))
-        if ($localHasOldCuda) {
-            Write-Warning "Detected older CUDA 12.x (< 12.6, e.g. 12.4) DLLs in $TargetDir; backing them up as *.cuda124.bak..."
-            foreach ($d in $RequiredCudaDlls) {
-                $p = Join-Path $TargetDir $d
-                if (Test-Path -LiteralPath $p) {
-                    Move-Item -LiteralPath $p -Destination "$p.cuda124.bak" -Force
-                }
-            }
-        }
-
         $localCudaOk = (Test-Cuda126Dll $localCudart) -and
                        (Test-Path -LiteralPath (Join-Path $TargetDir 'cublas64_12.dll')) -and
                        (Test-Path -LiteralPath (Join-Path $TargetDir 'cublasLt64_12.dll'))
+        $needInstallCudaDlls = $false
 
         if (-not $localCudaOk) {
             $sysCuda = Find-SystemCuda126Dir -ExcludeDir $TargetDir
@@ -336,9 +354,9 @@ function Invoke-PascalForgePatch {
                 Write-Host "[OK] Found system CUDA 12.6-12.9 runtime in: $sysCuda" -ForegroundColor Green
                 if ($localHasOldCuda) {
                     foreach ($d in $RequiredCudaDlls) {
-                        Copy-Item -LiteralPath (Join-Path $sysCuda $d) -Destination (Join-Path $TargetDir $d) -Force
+                        Copy-Item -LiteralPath (Join-Path $sysCuda $d) -Destination (Join-Path $cudaStageDir $d) -Force
                     }
-                    Write-Host "[OK] Copied CUDA 12.6+ runtime DLLs into $TargetDir." -ForegroundColor Green
+                    $needInstallCudaDlls = $true
                 }
             } else {
                 Write-Host "[INFO] No CUDA 12.6-12.9 runtime found. Downloading official NVIDIA PyPI CUDA 12.6 wheels (~415 MB, one-time)..." -ForegroundColor Yellow
@@ -347,24 +365,77 @@ function Invoke-PascalForgePatch {
                     $whlPath = Join-Path $tmpDir $w.Name
                     Write-Host "[STEP] Downloading $($w.Name) ($($w.SizeMB))..."
                     if (-not (Download-File -Url $url -OutFile $whlPath)) {
-                        throw "Failed to download $($w.Name)"
+                        throw "Failed to download $($w.Name) (existing files were not modified)"
                     }
                     $h = (Get-FileHash -LiteralPath $whlPath -Algorithm SHA256).Hash.ToLowerInvariant()
-                    if ($h -ne $w.Sha256) { throw "SHA-256 mismatch for $($w.Name)" }
+                    if ($h -ne $w.Sha256) { throw "SHA-256 mismatch for $($w.Name) (existing files were not modified)" }
                     $z = [System.IO.Compression.ZipFile]::OpenRead($whlPath)
                     try {
                         foreach ($dllName in $w.Extract) {
                             $e = $z.Entries | Where-Object { $_.Name -ieq $dllName } | Select-Object -First 1
-                            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, (Join-Path $TargetDir $dllName), $true)
-                            Write-Host "[OK] Extracted $dllName" -ForegroundColor Green
+                            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, (Join-Path $cudaStageDir $dllName), $true)
+                            Write-Host "[OK] Staged $dllName" -ForegroundColor Green
                         }
                     } finally {
                         $z.Dispose()
                     }
                 }
+                $needInstallCudaDlls = $true
             }
         } else {
             Write-Host "[OK] Local CUDA 12.6-12.9 runtime DLLs already present." -ForegroundColor Green
+        }
+
+        # 5. Commit staged & verified files into TargetDir (with rollback on any failure)
+        try {
+            if ($mode -eq 'full') {
+                if ($createTargetDirOnCommit) {
+                    New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
+                }
+                Copy-Item -Path (Join-Path $pkgStageDir '*') -Destination $TargetDir -Recurse -Force
+            } else {
+                if (Test-Path -LiteralPath $dllPath) {
+                    $hadOldDll = $true
+                    $oldHash = (Get-FileHash -LiteralPath $dllPath -Algorithm SHA256).Hash.ToLowerInvariant()
+                    if ($oldHash -ne $ExpectedDllSha256) {
+                        $bakPath = Join-Path $TargetDir 'ggml-cuda.dll.bak'
+                        if (Test-Path -LiteralPath $bakPath) {
+                            $bakPath = Join-Path $TargetDir ("ggml-cuda.dll.bak." + (Get-Date -Format 'yyyyMMddHHmmss'))
+                        }
+                        Copy-Item -LiteralPath $dllPath -Destination $bakPath -Force
+                        Write-Host "[BACKUP] Saved previous ggml-cuda.dll -> $(Split-Path $bakPath -Leaf)"
+                    }
+                }
+                Copy-Item -LiteralPath $stagedDllPath -Destination $dllPath -Force
+                $dllModified = $true
+            }
+            Write-Host "[OK] Installed ggml-cuda.dll (SHA-256: $($actualDllHash.Substring(0, 16))...)" -ForegroundColor Green
+
+            if ($localHasOldCuda) {
+                Write-Warning "Detected older CUDA 12.x (< 12.6, e.g. 12.4) DLLs in $TargetDir; backing them up as *.cuda124.bak..."
+                foreach ($d in $RequiredCudaDlls) {
+                    $p = Join-Path $TargetDir $d
+                    if (Test-Path -LiteralPath $p) {
+                        $oldBak = "$p.cuda124.bak"
+                        if (Test-Path -LiteralPath $oldBak) {
+                            $oldBak = "$p.cuda124.bak." + (Get-Date -Format 'yyyyMMddHHmmss')
+                        }
+                        Move-Item -LiteralPath $p -Destination $oldBak -Force
+                        $cudaBackups[$d] = $oldBak
+                    }
+                }
+            }
+
+            if ($needInstallCudaDlls) {
+                foreach ($d in $RequiredCudaDlls) {
+                    Copy-Item -LiteralPath (Join-Path $cudaStageDir $d) -Destination (Join-Path $TargetDir $d) -Force
+                    $installedCudaDlls.Add($d)
+                }
+                Write-Host "[OK] Installed CUDA 12.6+ runtime DLLs into $TargetDir." -ForegroundColor Green
+            }
+        } catch {
+            Restore-TargetState
+            throw
         }
 
         # 6. Verify device detection (auto-rollback on in-place ABI mismatch)
@@ -380,12 +451,7 @@ function Invoke-PascalForgePatch {
             } else {
                 Write-Warning "CUDA0 was NOT detected after patching (likely ggml-base.dll ABI mismatch with your llama.cpp version, or driver issue)."
                 if ($mode -eq 'patch') {
-                    if ($bakPath -and (Test-Path -LiteralPath $bakPath)) {
-                        Copy-Item -LiteralPath $bakPath -Destination $dllPath -Force
-                        Write-Warning "Auto-restored your previous ggml-cuda.dll from $(Split-Path $bakPath -Leaf)."
-                    } elseif (-not $hadOldDll) {
-                        Remove-Item -LiteralPath $dllPath -Force -ErrorAction SilentlyContinue
-                    }
+                    Restore-TargetState
                     Write-Host "Tip: Try the matching $LlamaTag host or download $FullZipName from Releases." -ForegroundColor Yellow
                 }
                 exit 1

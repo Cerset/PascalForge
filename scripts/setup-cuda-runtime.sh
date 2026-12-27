@@ -133,10 +133,18 @@ if [[ "${NEED_DL}" -eq 1 ]]; then
         dl_and_verify "${BL_URL}" "${TMP_DIR}/${BL_NAME}" "${BL_SHA}"
     fi
 
-    extract_so_from_whl "${TMP_DIR}/${RT_NAME}" libcudart.so.12
-    extract_so_from_whl "${TMP_DIR}/${BL_NAME}" libcublas.so.12 libcublasLt.so.12
+    mkdir -p "${TMP_DIR}/cuda-stage"
+    local_extract_to_stage() {
+        local orig_lib="${LIB_DIR}"
+        LIB_DIR="${TMP_DIR}/cuda-stage"
+        extract_so_from_whl "$@"
+        LIB_DIR="${orig_lib}"
+    }
+    local_extract_to_stage "${TMP_DIR}/${RT_NAME}" libcudart.so.12
+    local_extract_to_stage "${TMP_DIR}/${BL_NAME}" libcublas.so.12 libcublasLt.so.12
+    cp -f "${TMP_DIR}/cuda-stage/libcudart.so.12" "${TMP_DIR}/cuda-stage/libcublas.so.12" "${TMP_DIR}/cuda-stage/libcublasLt.so.12" "${LIB_DIR}/"
     touch "${LIB_DIR}/.cuda126_ok"
-    echo "[OK] Extracted libcudart.so.12, libcublas.so.12, libcublasLt.so.12 into ${LIB_DIR}"
+    echo "[OK] Installed libcudart.so.12, libcublas.so.12, libcublasLt.so.12 into ${LIB_DIR}"
 fi
 
 if [[ -x "${TARGET_DIR}/llama-server" ]]; then

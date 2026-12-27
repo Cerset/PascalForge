@@ -62,6 +62,7 @@ if command -v nvidia-smi >/dev/null 2>&1; then
 fi
 
 MODE="patch"
+CREATE_TARGET_ON_COMMIT=0
 if [[ ! -f "${TARGET_DIR}/llama-server" && ! -f "${TARGET_DIR}/llama-cli" && ! -f "${TARGET_DIR}/libggml-base.so" ]]; then
     if [[ -z "$(ls -A "${TARGET_DIR}")" ]]; then
         MODE="full"
@@ -69,7 +70,19 @@ if [[ ! -f "${TARGET_DIR}/llama-server" && ! -f "${TARGET_DIR}/llama-cli" && ! -
     else
         MODE="full"
         TARGET_DIR="${TARGET_DIR}/PascalForge-${VERSION}-${LLAMA_TAG}"
-        mkdir -p "${TARGET_DIR}"
+        if [[ -e "${TARGET_DIR}" ]]; then
+            if [[ ! -d "${TARGET_DIR}" ]]; then
+                echo "[ERROR] Target path '${TARGET_DIR}' already exists as a file. Refusing to overwrite existing files." >&2
+                exit 1
+            fi
+            if [[ -n "$(ls -A "${TARGET_DIR}")" ]]; then
+                echo "[ERROR] Target folder '${TARGET_DIR}' already exists and is not empty. Refusing to overwrite existing files." >&2
+                echo "        To update an existing install in place, cd into '${TARGET_DIR}' first; otherwise rename/remove it or run from another directory." >&2
+                exit 1
+            fi
+        else
+            CREATE_TARGET_ON_COMMIT=1
+        fi
         echo "[MODE] No llama.cpp in current dir -> installing full bundle into ${TARGET_DIR}"
     fi
 else
@@ -84,17 +97,48 @@ else
 fi
 
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "${TMP_DIR}"' EXIT
+mkdir -p "${TMP_DIR}/extract" "${TMP_DIR}/cuda-stage"
 
 BAK_SO=""
 HAD_OLD_SO=0
-if [[ "${MODE}" == "patch" && -f "${TARGET_DIR}/libggml-cuda.so" ]]; then
-    HAD_OLD_SO=1
-    BAK_SO="${TARGET_DIR}/libggml-cuda.so.bak"
-    cp -f "${TARGET_DIR}/libggml-cuda.so" "${BAK_SO}"
-    echo "[BACKUP] Saved previous libggml-cuda.so -> libggml-cuda.so.bak"
-fi
+SO_MODIFIED=0
+INSTALLED_CUDA_LIBS=0
+declare -a CUDA_RESTORE_LIST=()
+declare -a CUDA_ADDED_LIST=()
 
+rollback_patch() {
+    if [[ "${MODE}" != "patch" ]]; then
+        return 0
+    fi
+    if [[ "${SO_MODIFIED}" -eq 1 ]]; then
+        if [[ -n "${BAK_SO}" && -f "${BAK_SO}" ]]; then
+            cp -f "${BAK_SO}" "${TARGET_DIR}/libggml-cuda.so"
+            echo "[ROLLBACK] Restored previous libggml-cuda.so." >&2
+        elif [[ "${HAD_OLD_SO}" -eq 0 ]]; then
+            rm -f "${TARGET_DIR}/libggml-cuda.so"
+            echo "[ROLLBACK] Removed newly installed libggml-cuda.so." >&2
+        fi
+    fi
+    if [[ "${INSTALLED_CUDA_LIBS}" -eq 1 ]]; then
+        local f
+        for f in ${CUDA_ADDED_LIST[@]+"${CUDA_ADDED_LIST[@]}"}; do
+            rm -f "${TARGET_DIR}/${f}"
+        done
+        for f in ${CUDA_RESTORE_LIST[@]+"${CUDA_RESTORE_LIST[@]}"}; do
+            if [[ -f "${TARGET_DIR}/${f}.cuda_old.bak" ]]; then
+                mv -f "${TARGET_DIR}/${f}.cuda_old.bak" "${TARGET_DIR}/${f}"
+                echo "[ROLLBACK] Restored previous ${f}." >&2
+            fi
+        done
+    fi
+}
+
+cleanup() {
+    rm -rf "${TMP_DIR}"
+}
+trap cleanup EXIT
+
+# 1. Download, extract, and verify plugin/full archive in TMP_DIR BEFORE touching TARGET_DIR
 if [[ -n "${LOCAL_ARCHIVE}" ]]; then
     PKG_PATH="${LOCAL_ARCHIVE}"
     echo "[STEP] Using local archive: ${PKG_PATH}"
@@ -108,7 +152,6 @@ else
     curl_dl "${REL_BASE}/${PLUG_TGZ}" "${PKG_PATH}"
 fi
 
-mkdir -p "${TMP_DIR}/extract"
 tar -xzf "${PKG_PATH}" -C "${TMP_DIR}/extract"
 
 SUMS_FILE="${TMP_DIR}/extract/SHA256SUMS.txt"
@@ -128,15 +171,9 @@ if [[ "${ACTUAL_SO_SHA}" != "${EXPECTED_SO_SHA}" ]]; then
     echo "[ERROR] libggml-cuda.so SHA-256 mismatch (expected ${EXPECTED_SO_SHA}, got ${ACTUAL_SO_SHA})." >&2
     exit 1
 fi
+echo "[OK] Verified staged libggml-cuda.so (SHA-256: ${ACTUAL_SO_SHA:0:16}...)"
 
-if [[ "${MODE}" == "full" ]]; then
-    cp -a "${TMP_DIR}/extract/." "${TARGET_DIR}/"
-else
-    cp -f "${SO_SRC}" "${TARGET_DIR}/libggml-cuda.so"
-fi
-echo "[OK] Installed & verified libggml-cuda.so (SHA-256: ${ACTUAL_SO_SHA:0:16}...)"
-
-# Ensure CUDA 12.6-12.9 runtime libs
+# 2. Download, verify, and stage CUDA 12.6-12.9 runtime libs in TMP_DIR BEFORE touching TARGET_DIR
 has_cuda126() {
     local d="$1"
     [[ -f "${d}/libcudart.so.12" && -f "${d}/libcublas.so.12" && -f "${d}/libcublasLt.so.12" ]] || return 1
@@ -154,6 +191,7 @@ for d in "${TARGET_DIR}" /usr/local/cuda-12.9/lib64 /usr/local/cuda-12.8/lib64 /
     fi
 done
 
+NEED_INSTALL_CUDA=0
 if [[ "${CUDA_OK}" -eq 0 ]]; then
     echo "[INFO] Downloading official NVIDIA PyPI CUDA 12.6 runtime wheels (~376 MB, one-time)..."
     dl_verify() {
@@ -171,10 +209,10 @@ if [[ "${CUDA_OK}" -eq 0 ]]; then
         dl_verify "${BL_URL}" "${TMP_DIR}/${BL_NAME}" "${BL_SHA}"
     fi
     if command -v unzip >/dev/null 2>&1; then
-        unzip -ojq "${TMP_DIR}/${RT_NAME}" "*/libcudart.so.12" -d "${TARGET_DIR}"
-        unzip -ojq "${TMP_DIR}/${BL_NAME}" "*/libcublas.so.12" "*/libcublasLt.so.12" -d "${TARGET_DIR}"
+        unzip -ojq "${TMP_DIR}/${RT_NAME}" "*/libcudart.so.12" -d "${TMP_DIR}/cuda-stage"
+        unzip -ojq "${TMP_DIR}/${BL_NAME}" "*/libcublas.so.12" "*/libcublasLt.so.12" -d "${TMP_DIR}/cuda-stage"
     else
-        python3 - "${TMP_DIR}/${RT_NAME}" "${TMP_DIR}/${BL_NAME}" "${TARGET_DIR}" <<'PY'
+        python3 - "${TMP_DIR}/${RT_NAME}" "${TMP_DIR}/${BL_NAME}" "${TMP_DIR}/cuda-stage" <<'PY'
 import os, sys, zipfile
 for whl in sys.argv[1:3]:
     with zipfile.ZipFile(whl) as zf:
@@ -185,9 +223,49 @@ for whl in sys.argv[1:3]:
                     d.write(s.read())
 PY
     fi
-    touch "${TARGET_DIR}/.cuda126_ok"
-    echo "[OK] Extracted libcudart.so.12, libcublas.so.12, libcublasLt.so.12 into ${TARGET_DIR}"
+    NEED_INSTALL_CUDA=1
+    echo "[OK] Staged libcudart.so.12, libcublas.so.12, libcublasLt.so.12"
 fi
+
+# 3. Commit staged files into TARGET_DIR (with rollback on error)
+trap 'rollback_patch; cleanup' ERR
+
+if [[ "${MODE}" == "full" ]]; then
+    if [[ "${CREATE_TARGET_ON_COMMIT}" -eq 1 ]]; then
+        mkdir -p "${TARGET_DIR}"
+    fi
+    cp -a "${TMP_DIR}/extract/." "${TARGET_DIR}/"
+else
+    if [[ -f "${TARGET_DIR}/libggml-cuda.so" ]]; then
+        HAD_OLD_SO=1
+        BAK_SO="${TARGET_DIR}/libggml-cuda.so.bak"
+        cp -f "${TARGET_DIR}/libggml-cuda.so" "${BAK_SO}"
+        echo "[BACKUP] Saved previous libggml-cuda.so -> libggml-cuda.so.bak"
+    fi
+    cp -f "${SO_SRC}" "${TARGET_DIR}/libggml-cuda.so"
+    SO_MODIFIED=1
+fi
+echo "[OK] Installed libggml-cuda.so (SHA-256: ${ACTUAL_SO_SHA:0:16}...)"
+
+if [[ "${NEED_INSTALL_CUDA}" -eq 1 ]]; then
+    INSTALLED_CUDA_LIBS=1
+    for f in libcudart.so.12 libcublas.so.12 libcublasLt.so.12; do
+        if [[ "${MODE}" == "patch" && -f "${TARGET_DIR}/${f}" ]]; then
+            mv -f "${TARGET_DIR}/${f}" "${TARGET_DIR}/${f}.cuda_old.bak"
+            CUDA_RESTORE_LIST+=("${f}")
+        else
+            CUDA_ADDED_LIST+=("${f}")
+        fi
+        cp -f "${TMP_DIR}/cuda-stage/${f}" "${TARGET_DIR}/${f}"
+    done
+    if [[ ! -f "${TARGET_DIR}/.cuda126_ok" ]]; then
+        CUDA_ADDED_LIST+=(".cuda126_ok")
+    fi
+    touch "${TARGET_DIR}/.cuda126_ok"
+    echo "[OK] Installed libcudart.so.12, libcublas.so.12, libcublasLt.so.12 into ${TARGET_DIR}"
+fi
+
+trap - ERR
 
 if [[ -x "${TARGET_DIR}/llama-server" ]]; then
     echo "[STEP] Running ./llama-server --list-devices..."
@@ -199,14 +277,7 @@ if [[ -x "${TARGET_DIR}/llama-server" ]]; then
         echo "Use ./llama-server / ./llama-cli as usual (Gemma 2/3/4 default: -fa on -ctk q8_0 -ctv q8_0; optional VRAM-saving: -ctv q4_0)."
     else
         echo "[WARN] CUDA0 not detected (likely libggml-base.so ABI mismatch with your llama.cpp version)." >&2
-        if [[ "${MODE}" == "patch" ]]; then
-            if [[ -n "${BAK_SO}" && -f "${BAK_SO}" ]]; then
-                cp -f "${BAK_SO}" "${TARGET_DIR}/libggml-cuda.so"
-                echo "[ROLLBACK] Restored previous libggml-cuda.so." >&2
-            elif [[ "${HAD_OLD_SO}" -eq 0 ]]; then
-                rm -f "${TARGET_DIR}/libggml-cuda.so"
-            fi
-        fi
+        rollback_patch
         exit 1
     fi
 fi
