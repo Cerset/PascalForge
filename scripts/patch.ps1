@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MIT
 # PascalForge One-Line In-Place Patcher for Windows x64 (v0.2.0 / llama.cpp b13707, sm_61)
-# Verified drop-in ABI compatible with official llama.cpp Stable v1.2.0 (b13368) through Nightly b13727.
+# v0.2.0 was tested on Windows CPU builds b13368, b13707 and b13727.
 #
 # Usage inside an existing llama.cpp directory (PowerShell):
-#   irm https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/patch.ps1 | iex
+#   irm https://raw.githubusercontent.com/Cerset/PascalForge/v0.2.0/scripts/patch.ps1 | iex
 #
 # Optional env vars (work cleanly with `irm ... | iex`):
 #   $env:PASCALFORGE_CN_MIRROR = '1'                  # Use Tsinghua PyPI mirror for CUDA 12.6 DLLs
@@ -27,15 +27,11 @@ function Invoke-PascalForgePatch {
         'v0.2.0' = @{
             LlamaTag  = 'b13707'
             DllSha256 = 'ed2c6e1692a85e83977ac3f53b7b7f1b356fa4eb5cbd72c08e0a1506112a8667'
-            MinBuild  = 13368
-            MaxBuild  = 13727
             PlugMB    = '37 MB'
         }
         'v0.1.4' = @{
             LlamaTag  = 'b13681'
             DllSha256 = '297dfd63b558eff195b2d6c880a9678aa99bdc771508d27c77b796b86275f24d'
-            MinBuild  = 13368
-            MaxBuild  = 13681
             PlugMB    = '27 MB'
         }
     }
@@ -45,8 +41,6 @@ function Invoke-PascalForgePatch {
         $LlamaTag = if ($ReleaseInfo) { $ReleaseInfo.LlamaTag } else { 'b13707' }
     }
     $ExpectedDllSha256 = if ($ReleaseInfo) { $ReleaseInfo.DllSha256 } else { '' }
-    $VerifiedMinBuild  = if ($ReleaseInfo) { $ReleaseInfo.MinBuild } else { 13368 }
-    $VerifiedMaxBuild  = if ($ReleaseInfo) { $ReleaseInfo.MaxBuild } else { 13727 }
     $PlugSizeHint      = if ($ReleaseInfo) { $ReleaseInfo.PlugMB } else { '~37 MB' }
 
     $PluginZipName     = "PascalForge-$Version-$LlamaTag-win-x64-cuda12.6-sm61-ggml-cuda.zip"
@@ -77,18 +71,37 @@ function Invoke-PascalForgePatch {
         param([string]$Url, [string]$OutFile)
         $curlExe = Get-Command curl.exe -ErrorAction SilentlyContinue
         if ($curlExe) {
-            $args = @('-fL', '--retry', '3', '-o', $OutFile)
-            if ($Proxy) { $args += @('-x', $Proxy) }
-            $args += $Url
-            & $curlExe.Source @args
-            return ($LASTEXITCODE -eq 0)
+            $curlArgs = @('-fL', '--retry', '3', '-o', $OutFile)
+            if ($Proxy) { $curlArgs += @('-x', $Proxy) }
+            $curlArgs += $Url
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                & $curlExe.Source @curlArgs
+                $curlExit = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $prevEap
+            }
+            if ($curlExit -eq 0 -and (Test-Path -LiteralPath $OutFile)) {
+                return $true
+            }
+            Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue
+            Write-Warning "curl.exe failed (exit $curlExit); falling back to PowerShell Invoke-WebRequest (honors Windows system proxy)..."
         }
         try {
             $iwr = @{ Uri = $Url; OutFile = $OutFile; UseBasicParsing = $true }
             if ($Proxy) { $iwr.Proxy = $Proxy }
-            Invoke-WebRequest @iwr
-            return $true
+            $prevProgress = $ProgressPreference
+            $ProgressPreference = 'SilentlyContinue'
+            try {
+                Invoke-WebRequest @iwr
+            } finally {
+                $ProgressPreference = $prevProgress
+            }
+            return (Test-Path -LiteralPath $OutFile)
         } catch {
+            Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue
+            Write-Warning "Invoke-WebRequest download failed: $($_.Exception.Message)"
             return $false
         }
     }
@@ -213,10 +226,10 @@ function Invoke-PascalForgePatch {
                     $hostBuild = [int]$Matches[1]
                 }
                 if ($null -ne $hostBuild) {
-                    if ($hostBuild -ge $VerifiedMinBuild -and $hostBuild -le $VerifiedMaxBuild) {
-                        Write-Host "[OK] Host build b$hostBuild is within verified ABI range (Stable v1.2.0/b$VerifiedMinBuild .. Nightly b$VerifiedMaxBuild)." -ForegroundColor Green
+                    if ($Version -eq 'v0.2.0' -and $hostBuild -in 13368, 13707, 13727) {
+                        Write-Host "[OK] Windows build b$hostBuild was tested with $Version." -ForegroundColor Green
                     } else {
-                        Write-Warning "Host build b$hostBuild is outside the verified ABI range (b$VerifiedMinBuild .. b$VerifiedMaxBuild). Will test loading after patching and auto-rollback if ABI does not match."
+                        Write-Host "[INFO] Will check CUDA device detection on b$hostBuild after installation."
                     }
                 } else {
                     Write-Warning "Could not parse host build number. Will test loading after patching and auto-rollback if ABI does not match."
@@ -373,7 +386,7 @@ function Invoke-PascalForgePatch {
                     } elseif (-not $hadOldDll) {
                         Remove-Item -LiteralPath $dllPath -Force -ErrorAction SilentlyContinue
                     }
-                    Write-Host "Tip: Use official llama.cpp Stable v1.2.0 (b13368) through Nightly b13727, or download $FullZipName from Releases." -ForegroundColor Yellow
+                    Write-Host "Tip: Try the matching $LlamaTag host or download $FullZipName from Releases." -ForegroundColor Yellow
                 }
                 exit 1
             }

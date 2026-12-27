@@ -10,15 +10,18 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGET_DIR="${SCRIPT_DIR}"
 FORCE_DOWNLOAD=0
-CN_MIRROR=0
+CN_MIRROR="${PASCALFORGE_CN_MIRROR:-0}"
+PROXY="${PASCALFORGE_PROXY:-}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --dir)            TARGET_DIR="$2"; shift 2 ;;
         --force-download) FORCE_DOWNLOAD=1; shift ;;
         --cn-mirror)      CN_MIRROR=1; shift ;;
+        --proxy)          PROXY="$2"; shift 2 ;;
         -h|--help)
-            echo "Usage: $0 [--dir TARGET_DIR] [--force-download] [--cn-mirror]"
+            echo "Usage: $0 [--dir TARGET_DIR] [--force-download] [--cn-mirror] [--proxy URL]"
+            echo "Env:   PASCALFORGE_CN_MIRROR=1, PASCALFORGE_PROXY=http://host:port"
             exit 0
             ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
@@ -108,7 +111,11 @@ if [[ "${NEED_DL}" -eq 1 ]]; then
     dl_and_verify() {
         local url="$1" out="$2" expected="$3"
         echo "[STEP] Downloading $(basename "${out}")..."
-        curl -fL --retry 3 -o "${out}" "${url}"
+        if [[ -n "${PROXY}" ]]; then
+            curl -fL --retry 3 -x "${PROXY}" -o "${out}" "${url}"
+        else
+            curl -fL --retry 3 -o "${out}" "${url}"
+        fi
         local actual
         actual="$(sha256sum "${out}" | awk '{print tolower($1)}')"
         if [[ "${actual}" != "${expected}" ]]; then

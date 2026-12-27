@@ -4,12 +4,16 @@
 # If missing, downloads official NVIDIA PyPI CUDA 12.6 wheels (SHA-256 verified) and extracts
 # ONLY those 3 DLLs into TargetDir — no Python or 3 GB CUDA Toolkit installation required.
 
+# Optional env vars (also honored when double-clicking setup-cuda-runtime.bat):
+#   $env:PASCALFORGE_CN_MIRROR = '1'                    # Use Tsinghua PyPI mirror
+#   $env:PASCALFORGE_PROXY     = 'http://127.0.0.1:...' # Optional HTTP proxy
+
 [CmdletBinding()]
 param(
     [string]$TargetDir = $PSScriptRoot,
     [switch]$ForceDownload,
-    [switch]$CnMirror,
-    [string]$Proxy = ''
+    [switch]$CnMirror = ($env:PASCALFORGE_CN_MIRROR -eq '1'),
+    [string]$Proxy = $(if ($env:PASCALFORGE_PROXY) { $env:PASCALFORGE_PROXY } else { '' })
 )
 
 Set-StrictMode -Version Latest
@@ -82,6 +86,45 @@ function Find-ExistingCuda126Dir {
     return $null
 }
 
+function Download-File {
+    param([string]$Url, [string]$OutFile)
+    $curlExe = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($curlExe) {
+        $curlArgs = @('-fL', '--retry', '3', '-o', $OutFile)
+        if ($Proxy) { $curlArgs += @('-x', $Proxy) }
+        $curlArgs += $Url
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & $curlExe.Source @curlArgs
+            $curlExit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
+        if ($curlExit -eq 0 -and (Test-Path -LiteralPath $OutFile)) {
+            return $true
+        }
+        Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue
+        Write-Warning "curl.exe failed (exit $curlExit); falling back to PowerShell Invoke-WebRequest (honors Windows system proxy)..."
+    }
+    try {
+        $iwrArgs = @{ Uri = $Url; OutFile = $OutFile; UseBasicParsing = $true }
+        if ($Proxy) { $iwrArgs.Proxy = $Proxy }
+        $prevProgress = $ProgressPreference
+        $ProgressPreference = 'SilentlyContinue'
+        try {
+            Invoke-WebRequest @iwrArgs
+        } finally {
+            $ProgressPreference = $prevProgress
+        }
+        return (Test-Path -LiteralPath $OutFile)
+    } catch {
+        Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue
+        Write-Warning "Invoke-WebRequest download failed: $($_.Exception.Message)"
+        return $false
+    }
+}
+
 Write-Host "=== PascalForge CUDA 12.6 Runtime Setup ===" -ForegroundColor Cyan
 Write-Host "Target directory: $TargetDir"
 
@@ -125,17 +168,8 @@ if ($needDownload) {
             $url = if ($CnMirror) { $w.CnUrl } else { $w.Url }
             $whlPath = Join-Path $tmpDir $w.Name
             Write-Host "[STEP] Downloading $($w.Name) ($($w.SizeMB))..."
-            $curlExe = Get-Command curl.exe -ErrorAction SilentlyContinue
-            if ($curlExe) {
-                $curlArgs = @('-fL', '--retry', '3', '-o', $whlPath)
-                if ($Proxy) { $curlArgs += @('-x', $Proxy) }
-                $curlArgs += $url
-                & $curlExe.Source @curlArgs
-                if ($LASTEXITCODE -ne 0) { throw "Download failed for $($w.Name) (curl exit $LASTEXITCODE)" }
-            } else {
-                $iwrArgs = @{ Uri = $url; OutFile = $whlPath; UseBasicParsing = $true }
-                if ($Proxy) { $iwrArgs.Proxy = $Proxy }
-                Invoke-WebRequest @iwrArgs
+            if (-not (Download-File -Url $url -OutFile $whlPath)) {
+                throw "Download failed for $($w.Name)"
             }
 
             $actualHash = (Get-FileHash -LiteralPath $whlPath -Algorithm SHA256).Hash.ToLowerInvariant()

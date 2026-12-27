@@ -4,32 +4,32 @@
 
 面向 **NVIDIA Pascal（`sm_61`）** 显卡的 [llama.cpp](https://github.com/ggml-org/llama.cpp) CUDA 加速补丁与预编译包（支持 GTX 1050–1080 Ti、P104-100、P106-100、P4/P40、Titan Xp；不支持 P100 `sm_60` 或 RTX 卡）。
 
-当前 **`v0.2.0`** 基于 [`llama.cpp b13707`](https://github.com/ggml-org/llama.cpp/commit/6db905fd7330a1684474c418282effaf8f418a6a)，**实测 ABI 兼容官方稳定版 `v1.2.0`（`b13368`）至 Nightly `b13727`**（已在 Windows x64 `b13368`、`b13707`、`b13727` 三个官方宿主通过即插即用实测），通过无过滤 `CUDA0` **25,630 / 25,630** 全量算子回归及 **4,805 / 4,805** `HP=1` FlashAttention 回归（实验性项目；仅在 Windows x64 双 P104-100 + CUDA 12.6 完成实机运行验证）。
+**`v0.2.0`** 基于 [llama.cpp b13707](https://github.com/ggml-org/llama.cpp/commit/6db905fd7330a1684474c418282effaf8f418a6a)。Windows x64 插件在三个官方 CPU 宿主上通过了加载、推理和基准测试，分别为稳定版 `v1.2.0`（`b13368`）、`b13707` 和 `b13727`。双 P104-100、CUDA 12.6 环境下，`CUDA0` 全量测试通过 **25,630/25,630**，`HP=1` 的 FlashAttention 测试通过 **4,805/4,805**。项目仍处于实验阶段。
 
 ---
 
 ## 快速开始（免编译、免装 3 GB CUDA Toolkit）
 
-需要 NVIDIA R580 分支或兼容 Pascal 的驱动。若本机缺少 CUDA 12.6–12.9 运行库，脚本会自动从 NVIDIA 官方 PyPI 只拉取必需的 3 个运行库（`cudart` / `cublas` / `cublasLt`，SHA-256 校验，免 Python）。
+需要 NVIDIA R580 分支或兼容 Pascal 的驱动。若本机缺少 CUDA 12.6–12.9 运行库，脚本会首次自动从 NVIDIA 官方 PyPI 下载约 415 MB（Linux 约 376 MB，仅一次）并只提取必需的 3 个运行库（`cudart` / `cublas` / `cublasLt`，SHA-256 校验，免 Python）。
 
-### 方式 A：已有官方 `llama.cpp`（稳定版 `v1.2.0` / `b13368` 或 Nightly `b13707`–`b13727`）？
+### 方式 A：为已有的 `llama.cpp` 安装插件
 
 **Windows（PowerShell，先 `cd` 到你的 `llama.cpp` 目录）：**
 ```powershell
-irm https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/patch.ps1 | iex
+irm https://raw.githubusercontent.com/Cerset/PascalForge/v0.2.0/scripts/patch.ps1 | iex
 ```
 
-**Linux x64（Ubuntu 22.04+ / glibc 2.35+，先 `cd` 到你的 `llama.cpp` 目录）：**
+**Linux x64**（Ubuntu 22.04+ / glibc 2.35+）。先确认 Release 附有对应的 Linux 压缩包，再进入 `llama.cpp` 目录运行。Linux CI 检查 `b13368` 和 `b13707` 的动态链接，尚未完成 Linux GPU 实测。
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/patch.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Cerset/PascalForge/v0.2.0/scripts/patch.sh | bash
 ```
 
-> 自动备份原 `ggml-cuda`、校验插件 SHA-256、处理旧版 CUDA 12.4 冲突并跑 `--list-devices` 验收；ABI 不兼容时自动回滚。空目录运行则自动安装完整 `b13707` 整合包。国内拉运行库可前加 `$env:PASCALFORGE_CN_MIRROR='1'; `（Win）或 `PASCALFORGE_CN_MIRROR=1 `（Linux）走清华源。
+> 原地安装会备份已有插件。Windows 按预置哈希校验 v0.2.0 DLL，Linux 按压缩包内清单校验插件。若目录中有 `llama-server`，脚本会检查 `--list-devices`，未检测到 `CUDA0` 时尝试回滚。没有现成 `llama.cpp` 也能直接运行：空目录会原地安装完整 `b13707` 包，非空目录会自动新建 `PascalForge-v0.2.0-b13707` 子目录，不改动原有文件。`patch` 与 `setup-cuda-runtime` 均支持环境变量 `PASCALFORGE_CN_MIRROR=1`（清华 PyPI 镜像）与 `PASCALFORGE_PROXY=http://host:port`；Windows 下若 `curl.exe` 下载失败会自动回退到走系统代理的 `Invoke-WebRequest`。
 
 ### 方式 B：直接下载预编译完整整合包
 
-前往 [**`v0.2.0` Release**](https://github.com/Cerset/PascalForge/releases/tag/v0.2.0) 下载解压即用（同页也提供精简插件包）：
-- **Windows x64**：`PascalForge-v0.2.0-b13707-win-x64-cuda12.6-sm61-full.zip`（65.0 MiB）— 缺 CUDA 12.6+ 双击 `setup-cuda-runtime.bat`
+在 [**v0.2.0 Release**](https://github.com/Cerset/PascalForge/releases/tag/v0.2.0) 中查找对应平台的完整包或插件包。
+- **Windows x64**：`PascalForge-v0.2.0-b13707-win-x64-cuda12.6-sm61-full.zip`（63.5 MiB）— 缺 CUDA 12.6+ 双击 `setup-cuda-runtime.bat`
 - **Linux x64**：`PascalForge-v0.2.0-b13707-linux-x64-cuda12.6-sm61-full.tar.gz` — 缺 CUDA 12.6+ 运行 `./setup-cuda-runtime.sh`
 
 ### 验证与推荐参数
@@ -41,22 +41,24 @@ curl -fsSL https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/pat
 
 ## 实测表现（Windows x64 · 双 P104-100 · CUDA 12.6）
 
-| 场景 | 对照基线 | **PascalForge v0.2.0** | 变化 |
+| 场景 | 对照基线 | **PascalForge** | 变化 |
 |---|---:|---:|---:|
-| **Gemma 4 26B QAT `-sm tensor` `K8V4` `pp512`**（`0K` / `32K`）¹ | `490.7` / `310.0 t/s` | **`600.4` / `352.2 t/s`** | **+22.36% / +13.63%** |
-| **Gemma 4 26B QAT `-sm tensor` `K8V4` `tg128`**（`0K` / `32K`）¹ | `58.25` / `50.47 t/s` | **`58.31` / `50.47 t/s`** | **+0.10% / -0.01%** |
-| **Gemma 4 26B QAT `-sm layer` `K8V4` `tg128`**（`0K` / `32K` / `64K`）¹ | `61.64` / `50.34` / `43.86` | **`61.71` / `50.60` / `44.11 t/s`** | **+0.11% / +0.50% / +0.57%** |
-| **`Qwen3-0.6B`（`Q4_K_M`，`K8V8`，单卡）** `pp512` / `pp2048` / `tg128`（`0K–16K`）¹ | `9` 个测点 | **9/9 全项正增益** | **+0.13% ~ +2.86%** |
-| **K-quant / IQ4 / Q8 `MMVQ`**（`m=4096, k=14336`，`n=1`）¹ | `Q4_K`/`IQ4_NL`/`IQ4_XS`/`Q5_K`/`Q8_0`/`Q6_K` | 多行 `rpb=4` | **1.15×–1.24×** |
-| **Gemma 4 26B `-sm layer` `F16` KV `tg128`**（`16K` / `32K`）² | `50.45` / `43.95 t/s` | **`51.58` / `45.90 t/s`** | **+2.24% / +4.42%** |
-| **算子微基准**（`CONV_2D` · `FA` `D=64/256`/奇 GQA/`F16` 解码 · `MoE`）² | `39` 个 `CONV_2D` 形状 | `CONV_2D` 0/39 回退 | **最高 2.01× · 4.03× · 1.89×** |
-| **历史原版上游对照**（Gemma 4 26B 4K 预填充 / 解码）³ | `5,848 ms` / `35.89 t/s` | `3,643 ms` / `57.78 t/s` | **-37.7% / +61.0%** |
+| **对照未修改原版上游（历史 `b13171`，Gemma 4 26B 4K 预填充 / 解码）**¹ | `5,848 ms` / `35.89 t/s` | `3,643 ms` / `57.78 t/s` | **-37.7% / +61.0%** |
+| **Gemma 4 26B QAT `-sm tensor` `K8V4` `pp512`**（`0K` / `32K`，对照 Hardened `be3c4e0`）² | `490.7` / `310.0 t/s` | **`600.4` / `352.2 t/s`** | **+22.36% / +13.63%** |
+| **Gemma 4 26B QAT `-sm tensor` `K8V4` `tg128`**（`0K` / `32K`，对照 Hardened `be3c4e0`）² | `58.25` / `50.47 t/s` | **`58.31` / `50.47 t/s`** | **+0.10% / -0.01%** |
+| **Gemma 4 26B QAT `-sm layer` `K8V4` `tg128`**（`0K` / `32K` / `64K`，对照 Hardened `be3c4e0`）² | `61.64` / `50.34` / `43.86` | **`61.71` / `50.60` / `44.11 t/s`** | **+0.11% / +0.50% / +0.57%** |
+| **`Qwen3-0.6B`（`Q4_K_M`，`K8V8`，单卡）** `pp512` / `pp2048` / `tg128`（`0K–16K`）² | `9` 个测点 | **9/9 全项正增益** | **+0.13% ~ +2.86%** |
+| **K-quant / IQ4 / Q8 `MMVQ`**（`m=4096, k=14336`，`n=1`，对照 Hardened `be3c4e0`）² | `Q4_K`/`IQ4_NL`/`IQ4_XS`/`Q5_K`/`Q8_0`/`Q6_K` | 多行 `rpb=4` | **1.15×–1.24×** |
+| **Gemma 4 26B `-sm layer` `F16` KV `tg128`**（`16K` / `32K`，对照 Hardened `be3c4e0`）³ | `50.45` / `43.95 t/s` | **`51.58` / `45.90 t/s`** | **+2.24% / +4.42%** |
+| **算子微基准**（`CONV_2D` · `FA` `D=64/256`/奇 GQA/`F16` 解码 · `MoE`）³ | `39` 个 `CONV_2D` 形状 | `CONV_2D` 0.996×–2.007× | **最高 2.01× · 4.03× · 1.89×** |
 
-> ¹ 测自最终发布版 `v0.2.0` DLL（`e37b7fe`，`ed2c6e16…`），对照优化前 `b13707` 加固基线快照（`be3c4e0`）。² 测自内部快照 `5cf5a7a` 对照 `be3c4e0`（`F16` FA / `CONV_2D` / `MoE` 路径与最终版 `e37b7fe` 一致）。³ 历史 `b13171` 相对未修改原版上游 `llama.cpp` 的对照结果。
+> ¹ 历史 `b13171` 相对未修改原版上游 `llama.cpp` 的对照结果（供整体加速参考，未在 `b13707` 上重跑）。² 测自最终发布版 `v0.2.0` DLL（`e37b7fe`，`ed2c6e16…`），对照优化前 `b13707` Hardened 基线快照（`be3c4e0`）。³ 测自内部快照 `5cf5a7a` 对照 `be3c4e0`，仅代表该快照。
 >
-> **KV 缓存质量说明**（Gemma 4 26B 三段 KLD，对照历史 `b13603` F16 参考 logits，`HP=0`，与 `be3c4e0` 汇总指标一致）：`F16`（`PPL 58.921`，平均 KLD `0.1020`，Top-1 `88.24%`）、**推荐默认 `K8V8`**（`60.734`、`0.1178`、`87.26%`）、可选省显存 `K8V4`（`61.161`、`0.1964`、`82.63%`）。完整记录见 [CHANGELOG.md](CHANGELOG.md) 与 [RELIABILITY.md](benchmarks/RELIABILITY.md)。
+> **KV 缓存质量说明**（Gemma 4 26B 三段 KLD，对照历史 `b13603` F16 参考 logits，`HP=0`，与 `be3c4e0` 汇总指标一致）：`F16`（`PPL 58.921`，平均 KLD `0.1020`，Top-1 `88.24%`）、**推荐默认 `K8V8`**（`60.734`、`0.1178`、`87.26%`）、可选省显存 `K8V4`（`61.161`、`0.1964`、`82.63%`）。测试参数和结果见 [v0.2.0 变更记录](CHANGELOG.md#v020)。
 
 ---
+
+<!-- FUCK ANTHROPIC -->
 
 ## `v0.2.0` 核心升级（限定在 `ggml/src/ggml-cuda/` 与 `ggml/` CMake）
 
@@ -103,4 +105,4 @@ cd PascalForge
 
 ## 致谢与许可
 
-由 **Cers** 维护（双 P104-100 实机测试），Gemini 4 Neon 与 GPT-6.3 Astra 协助开发与验证；构建于 [llama.cpp](https://github.com/ggml-org/llama.cpp) 与 [Kenneth Perry `v3`](https://github.com/s1mply-parad0x1cal/llama-cpp-sm61-optimizations) 之上。采用 [MIT License](LICENSE) 开源，第三方署名见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+由 **Cerset** 维护（双 P104-100 实机测试），Gemini 4 Neon 与 GPT-6.3 Astra 协助开发与验证；构建于 [llama.cpp](https://github.com/ggml-org/llama.cpp) 与 [Kenneth Perry `v3`](https://github.com/s1mply-parad0x1cal/llama-cpp-sm61-optimizations) 之上。采用 [MIT License](LICENSE) 开源，第三方署名见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

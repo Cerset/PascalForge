@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # PascalForge One-Line In-Place Patcher for Linux x64 (v0.2.0 / llama.cpp b13707, sm_61)
-# Verified ABI-compatible with official llama.cpp Stable v1.2.0 (b13368) through Nightly b13727.
+# Linux CI checks dynamic linking on b13368 and b13707. Verify CUDA on the target machine.
 #
 # Usage inside an existing llama.cpp directory:
-#   curl -fsSL https://raw.githubusercontent.com/Cerset/PascalForge/main/scripts/patch.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/Cerset/PascalForge/v0.2.0/scripts/patch.sh | bash
 #
 # Optional env vars:
-#   PASCALFORGE_CN_MIRROR=1          # Use Tsinghua PyPI mirror for CUDA 12.6 runtime libs
-#   PASCALFORGE_VERSION=v0.2.0       # Override release tag
-#   PASCALFORGE_LOCAL_ARCHIVE=/path  # Use a local .tar.gz instead of downloading
+#   PASCALFORGE_CN_MIRROR=1            # Use Tsinghua PyPI mirror for CUDA 12.6 runtime libs
+#   PASCALFORGE_PROXY=http://127.0.0.1:7890 # Optional HTTP proxy (curl also honors HTTPS_PROXY)
+#   PASCALFORGE_VERSION=v0.2.0         # Override release tag
+#   PASCALFORGE_LOCAL_ARCHIVE=/path    # Use a local .tar.gz instead of downloading
 
 set -euo pipefail
 
@@ -22,10 +23,18 @@ else
     LLAMA_TAG="b13707"
 fi
 CN_MIRROR="${PASCALFORGE_CN_MIRROR:-0}"
+PROXY="${PASCALFORGE_PROXY:-}"
 LOCAL_ARCHIVE="${PASCALFORGE_LOCAL_ARCHIVE:-}"
 TARGET_DIR="${PWD}"
-VERIFIED_MIN_BUILD=13368
-VERIFIED_MAX_BUILD=13727
+
+curl_dl() {
+    local url="$1" out="$2"
+    if [[ -n "${PROXY}" ]]; then
+        curl -fL --retry 3 -x "${PROXY}" -o "${out}" "${url}"
+    else
+        curl -fL --retry 3 -o "${out}" "${url}"
+    fi
+}
 
 PLUG_TGZ="PascalForge-${VERSION}-${LLAMA_TAG}-linux-x64-cuda12.6-sm61-libggml-cuda.tar.gz"
 FULL_TGZ="PascalForge-${VERSION}-${LLAMA_TAG}-linux-x64-cuda12.6-sm61-full.tar.gz"
@@ -69,15 +78,7 @@ else
         VER_LINE="$("${TARGET_DIR}/llama-server" --version 2>&1 | grep -m1 'version:' || true)"
         if [[ -n "${VER_LINE}" ]]; then
             echo "[INFO] Host ${VER_LINE}"
-            HOST_BUILD="$(echo "${VER_LINE}" | sed -nE 's/.*build[[:space:]]+([0-9]+).*/\1/p')"
-            if [[ -z "${HOST_BUILD}" ]]; then
-                HOST_BUILD="$(echo "${VER_LINE}" | sed -nE 's/.*version:[[:space:]]*([0-9]+)([^.0-9]|$).*/\1/p')"
-            fi
-            if [[ -n "${HOST_BUILD}" && "${HOST_BUILD}" -ge "${VERIFIED_MIN_BUILD}" && "${HOST_BUILD}" -le "${VERIFIED_MAX_BUILD}" ]]; then
-                echo "[OK] Host build b${HOST_BUILD} is within verified ABI range (Stable v1.2.0/b${VERIFIED_MIN_BUILD} .. Nightly b${VERIFIED_MAX_BUILD})."
-            else
-                echo "[WARN] Host build differs from verified range (b${VERIFIED_MIN_BUILD}..b${VERIFIED_MAX_BUILD}); will verify load and auto-rollback on ABI mismatch." >&2
-            fi
+            echo "[INFO] Will check CUDA device detection after installation."
         fi
     fi
 fi
@@ -100,11 +101,11 @@ if [[ -n "${LOCAL_ARCHIVE}" ]]; then
 elif [[ "${MODE}" == "full" ]]; then
     PKG_PATH="${TMP_DIR}/${FULL_TGZ}"
     echo "[STEP] Downloading ${FULL_TGZ}..."
-    curl -fL --retry 3 -o "${PKG_PATH}" "${REL_BASE}/${FULL_TGZ}"
+    curl_dl "${REL_BASE}/${FULL_TGZ}" "${PKG_PATH}"
 else
     PKG_PATH="${TMP_DIR}/${PLUG_TGZ}"
     echo "[STEP] Downloading ${PLUG_TGZ}..."
-    curl -fL --retry 3 -o "${PKG_PATH}" "${REL_BASE}/${PLUG_TGZ}"
+    curl_dl "${REL_BASE}/${PLUG_TGZ}" "${PKG_PATH}"
 fi
 
 mkdir -p "${TMP_DIR}/extract"
@@ -157,7 +158,7 @@ if [[ "${CUDA_OK}" -eq 0 ]]; then
     echo "[INFO] Downloading official NVIDIA PyPI CUDA 12.6 runtime wheels (~376 MB, one-time)..."
     dl_verify() {
         local url="$1" out="$2" exp="$3"
-        curl -fL --retry 3 -o "${out}" "${url}"
+        curl_dl "${url}" "${out}"
         local act
         act="$(sha256sum "${out}" | awk '{print tolower($1)}')"
         test "${act}" = "${exp}"

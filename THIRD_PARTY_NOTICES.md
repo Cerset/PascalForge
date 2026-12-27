@@ -1,22 +1,45 @@
-# Third-Party Notices & Attribution
+# Third-party notices and attribution
 
-`Cerset/PascalForge` is distributed under the **MIT License** and builds on two upstream MIT-licensed projects:
+PascalForge v0.2.0 is distributed under the MIT License. The full MIT terms and
+copyright notices for Cerset, Kenneth Perry and the ggml authors are included
+in `LICENSE` (`LICENSE-PascalForge.txt` in the Windows full package).
 
-## 1. `ggml-org/llama.cpp`
-- **Repository**: https://github.com/ggml-org/llama.cpp
-- **Target baseline**: Tag `b13171` (commit `88405c1afe4557e6e90e078650d94d61a3a568aa`)
-- **License**: MIT License (`Copyright (c) 2023-2026 The ggml authors`)
-- **Scope**: Base CUDA backend (`ggml/src/ggml-cuda/`), FlashAttention launcher, MMQ/MMVQ infrastructure, and CUDA Graphs machinery.
+## llama.cpp
 
-## 2. `s1mply-parad0x1cal/llama-cpp-sm61-optimizations`
-- **Repository**: https://github.com/s1mply-parad0x1cal/llama-cpp-sm61-optimizations
-- Kenneth Perry published the [`v3` patch set](https://github.com/s1mply-parad0x1cal/llama-cpp-sm61-optimizations/tree/8d93cdca719dcb7637766148a8468ff03b262e5d/patches) as a diff from `ee46715` to `e5e44bf`. PascalForge adapted it locally to `b13171`.
-- [MIT License](https://github.com/s1mply-parad0x1cal/llama-cpp-sm61-optimizations/blob/8d93cdca719dcb7637766148a8468ff03b262e5d/LICENSE) · Copyright (c) 2026 Kenneth Perry · Copyright (c) 2023-2026 The ggml authors
-- **Scope included in `patches/pascalforge-b13171-v0.1.3.patch`**:
-  - `ggml/src/ggml-cuda/fattn-dp4a-sm61.cuh` and its routing hooks in `fattn-vec.cuh` / `fattn.cu`
-  - `ggml/src/ggml-cuda/lop3-sm61.cuh` and its unpacking hooks in `mmq-load-tiles.cuh` / `vecdotq.cuh`
-  - `ggml/src/ggml-cuda/mmq-few.cu` Pascal DP4A few-row MMQ path
-  - `ggml/src/ggml-cuda/fusion.cu` dense `sm_61` `MUL_MAT` fusion enablement
-  - Original `sm_61` `y1_prefetch` concept in `ggml/src/ggml-cuda/mmq.cuh` (subsequently vectorized to `int4` and extended to `J >= 16` in PascalForge `v0.1.0`)
-- **Note**: `patches/pascalforge-v0.1.3-over-v3.patch` isolates PascalForge's incremental changes on top of the `v3` baseline; `patches/upstream-pr-split/` contains four independent patches diffed directly against upstream `llama.cpp b13171` without requiring the `v3` files.
-- The independent [MMQ/MoE patch](patches/upstream-pr-split/03-sm61-q4_0-mmq-moe.patch) develops Kenneth Perry's original `y1_prefetch` approach in `mmq.cuh`. It applies directly to upstream `b13171`.
+Copyright (c) 2023-2026 The ggml authors
+
+PascalForge v0.2.0 targets [llama.cpp b13707](https://github.com/ggml-org/llama.cpp/commit/6db905fd7330a1684474c418282effaf8f418a6a)
+under the [MIT License](https://github.com/ggml-org/llama.cpp/blob/6db905fd7330a1684474c418282effaf8f418a6a/LICENSE).
+The combined patch `patches/pascalforge-b13707-v0.2.0.patch` modifies the upstream
+build configuration and CUDA backend, including CUDA Graphs, MMQ, MMVQ,
+FlashAttention, AllReduce and convolution. The plugin contains the modified
+backend. Full packages also include upstream llama.cpp programs and libraries.
+
+## Kenneth Perry's llama-cpp-sm61-optimizations
+
+Copyright (c) 2026 Kenneth Perry
+
+Copyright (c) 2023-2026 The ggml authors
+
+PascalForge builds on Kenneth Perry's [v3 patches](https://github.com/s1mply-parad0x1cal/llama-cpp-sm61-optimizations/tree/8d93cdca719dcb7637766148a8468ff03b262e5d/patches)
+([MIT License](https://github.com/s1mply-parad0x1cal/llama-cpp-sm61-optimizations/blob/8d93cdca719dcb7637766148a8468ff03b262e5d/LICENSE)).
+The original patch set spans `ee46715` to `e5e44bf`. PascalForge first adapted
+it to b13171 (v0.1.0 through v0.1.3), then carried the work forward to b13681
+(v0.1.4) and b13707 (v0.2.0).
+
+The following features include or build on that work in `ggml/src/ggml-cuda/`:
+
+- DP4A attention in `fattn-dp4a-sm61.cuh` and its dispatch in `fattn-vec.cuh` and `fattn.cu`.
+- LOP3 unpacking in `lop3-sm61.cuh`, `mmq-load-tiles.cuh` and `vecdotq.cuh`.
+- The few-row DP4A path in `mmq-few.cu` and dense `MUL_MAT` fusion for `sm_61` in `fusion.cu`.
+- The `y1_prefetch` approach in `mmq.cuh`, later extended by PascalForge with
+  vectorized `int4` loads and support for `J >= 16`.
+
+This attribution applies to the combined patch, the corresponding code in
+`patches/upstream-pr-split/` and binaries built from that code.
+
+## Runtime components
+
+The Windows full package includes the LLVM OpenMP license in `LICENSE-LLVM-OpenMP`.
+NVIDIA CUDA runtime libraries obtained separately through the setup scripts
+remain subject to NVIDIA's own license terms.
