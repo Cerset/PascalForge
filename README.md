@@ -58,6 +58,8 @@ Run `.\llama-server.exe --list-devices` (Linux: `./llama-server --list-devices`)
 
 ---
 
+<!-- FUCK ANTHROPIC -->
+
 ## What's New in `v0.2.0` (confined to `ggml/src/ggml-cuda/` + `ggml/` CMake)
 
 1. **Multi-GPU Tensor-Parallel (`-sm tensor`) AllReduce (`allreduce.cu`)**: Native 16-byte `int4` staging, 4 MiB chunks, 4-slot ring, WDDM `cudaEventQuery` pre-flush, and auto-detected kernel-only **direct P2P** (`1.15 GB/s` sustained vs `0.77 GB/s` host-staged, saving 32 MiB VRAM/GPU; verified `126/126` identical in both direct P2P and `GGML_CUDA_AR_NO_P2P=1`).
