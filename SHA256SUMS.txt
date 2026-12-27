@@ -25,8 +25,8 @@ c456cf6cd0873142fab33722785a64457f5d8f88866e4a54c3f80c6258df19d5  benchmarks/v0.
 97b77f02807f2ec70e186fc65eead47a0584cf6672447e93943c8379b7156354  benchmarks/v0.1.4/e4b-kld-summary.log
 15e0ad4a7dec79f66c36bb9f5794ba94a61ef5dd5e7054b6d64cdd1407454cc3  benchmarks/v0.1.4/FLASH_ATTN_EXT-hp0.log.gz
 15e0ad4a7dec79f66c36bb9f5794ba94a61ef5dd5e7054b6d64cdd1407454cc3  benchmarks/v0.1.4/FLASH_ATTN_EXT-hp1.log.gz
-65f7d6938c03da6dcda5f7973d1a0c58d2bd4bfb9fe106c5919d913d5293d534  benchmarks/v0.1.4/fp64-probe.log
-9ec2403acc492b9c9cf12187a988d0acb0141dcecb18d4a86758758aed5eba62  benchmarks/v0.1.4/g26b-b13681-bench.log
+a41af78d6963d84f6567e1684e284dac10585cdbf37fdc29703ccdac8129f8f2  benchmarks/v0.1.4/fp64-probe.log
+a525ee5383b7e2e39db98e95358c52026e59455b79a8e75b0204d3812685a92d  benchmarks/v0.1.4/g26b-b13681-bench.log
 5ec7c874cf8c0050b3aa604c896657a4590074e3e4daba2059bb4daaa68fe059  benchmarks/v0.1.4/g26b-b13681-kld.log
 51f5bc19d7fb9f04b80f3dde1192053057f64b2a6c6efe20793c982c6baf8281  benchmarks/v0.1.4/g26b-bench.log
 aa6048962fc846ae701fe0c4d7d5b78ccb53905391f1fdc361d4fd6dc3ad5757  benchmarks/v0.1.4/MUL_MAT.log.gz
