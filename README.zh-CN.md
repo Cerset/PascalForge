@@ -8,6 +8,50 @@
 
 ---
 
+## 实测能快多少？（Windows x64 · 双 P104-100 · CUDA 12.6）
+
+> 相比未修改原版 `llama.cpp`，PascalForge 在双卡 P104-100 上可让 Gemma 4 26B 生成提速最高 **+61%**、4K 预填充快 **37.7%**，单卡小模型开启 Pascal CUDA Graphs 解码最高 **+39%**。在此基础上，**`v0.2.0`** 进一步把双卡张量并行预填充再拉高 **+22.4%**、K-quant/IQ4/Q8 解码提速 **1.15×–1.24×**。
+
+### 整体对比：未修改官方 `llama.cpp`（历史 `b13171` 实测）
+
+| 场景 | 官方原版 `llama.cpp` | **PascalForge** | 提升 |
+|---|---:|---:|---:|
+| **Gemma 4 26B 生成速度**（4K 上下文，双卡 `K8V8`）¹ | `35.89 t/s` | **`57.78 t/s`** | **+61.0%** |
+| **Gemma 4 26B 4K 预填充耗时**（双卡 `K8V8`）¹ | `5,848 ms` | **`3,643 ms`** | **快 37.7%**（省 2.2s） |
+| **Gemma 4 26B 6K 长上下文推理**（预填充 / 生成，离线）¹ | `802` / `35.5 t/s` | **`1,097` / `55.3 t/s`** | **+36.7% / +55.6%** |
+| **`Qwen3-0.6B` 单卡生成**（开启 Pascal CUDA Graphs）² | `123.35 t/s` | **`171.64 t/s`** | **+39.2%** |
+| **`Q8_0` FlashAttention 核心算子**（`D=256` 解码 / 预填充）¹ | `0.205` / `5.067 ms` | **`0.048` / `1.489 ms`** | **4.27× / 3.40×** |
+
+### `v0.2.0` 新增增量增益（对照优化前 `b13707` 基线 `be3c4e0`）
+
+| `v0.2.0` 新增优化 | 优化前 `be3c4e0` | **PascalForge `v0.2.0`** | 增益 |
+|---|---:|---:|---:|
+| **双卡张量并行 `-sm tensor` 预填充**（Gemma 4 26B `K8V4`，`0K` / `32K`）³ | `490.7` / `310.0 t/s` | **`600.4` / `352.2 t/s`** | **+22.4% / +13.6%** |
+| **双卡直连 P2P AllReduce 带宽**（每卡另省 32 MiB 显存）³ | `0.77 GB/s`（主机中转） | **`1.15 GB/s`**（直连 P2P） | **1.49×** |
+| **K-quant / IQ4 / Q8 大矩阵解码**（`Q4_K`/`Q5_K`/`Q6_K`/`Q8_0`/`IQ4`）³ | 单行 MMVQ | 多行 `rpb=4` | **1.15×–1.24×** |
+| **Gemma 4 26B `F16` KV 长上下文解码**（`16K` / `32K`）⁴ | `50.45` / `43.95 t/s` | **`51.58` / `45.90 t/s`** | **+2.2% / +4.4%** |
+| **视觉 `CONV_2D` · 扩展 `FA`（`D=64`/奇 GQA）· MoE**⁴ | 原路径 | `sm_61` 专用路径 | **最高 2.01× · 4.03× · 1.89×** |
+
+> ¹ 历史 `b13171` 相对未修改原版 `llama.cpp` 的回文对照实测（未在 `b13707` 重跑，详见 [BENCHMARK-REPORT.md](benchmarks/BENCHMARK-REPORT.md)）。² 历史 `b13171` CUDA Graphs 开关消融（[RELIABILITY.md](benchmarks/RELIABILITY.md)）。³ 最终发布版 `v0.2.0` DLL（`e37b7fe`，`ed2c6e16…`）对照优化前 `be3c4e0`。⁴ 内部快照 `5cf5a7a` 对照 `be3c4e0`，仅代表该快照。
+
+<details>
+<summary>查看完整回归数据与 KV 缓存质量说明（KLD / PPL）</summary>
+
+- **解码与小模型无回退核验（`e37b7fe` 对照 `be3c4e0`）**：
+  - Gemma 4 26B QAT `-sm tensor` `K8V4` `tg128`（`0K` / `32K`）：`58.25 → 58.31 t/s`（`+0.10%`），`50.47 → 50.47 t/s`（`-0.01%`）
+  - Gemma 4 26B QAT `-sm layer` `K8V4` `tg128`（`0K` / `32K` / `64K`）：`61.64 → 61.71`（`+0.11%`），`50.34 → 50.60`（`+0.50%`），`43.86 → 44.11 t/s`（`+0.57%`）
+  - `Qwen3-0.6B`（`Q4_K_M`，`K8V8`，单卡，`pp512` / `pp2048` / `tg128`，`0K–16K`）：**9/9 全项正增益**（`+0.13% ~ +2.86%`）
+  - `CONV_2D`（39 个形状，`5cf5a7a` 对照 `be3c4e0`）：`0.996×–2.007×`
+- **KV 缓存质量**（Gemma 4 26B 三段 KLD，对照历史 `b13603` F16 参考 logits，`HP=0`，与 `be3c4e0` 汇总指标一致）：
+  - `F16`：`PPL 58.921`，平均 KLD `0.1020`，Top-1 `88.24%`
+  - **推荐默认 `K8V8`**：`PPL 60.734`，平均 KLD `0.1178`，Top-1 `87.26%`
+  - 可选省显存 `K8V4`：`PPL 61.161`，平均 KLD `0.1964`，Top-1 `82.63%`
+- 完整测试参数与结果见 [v0.2.0 变更记录](CHANGELOG.md#v020)。
+
+</details>
+
+---
+
 ## 快速开始（免编译、免装 3 GB CUDA Toolkit）
 
 需要 NVIDIA R580 分支或兼容 Pascal 的驱动。若本机缺少 CUDA 12.6–12.9 运行库，脚本会首次自动从 NVIDIA 官方 PyPI 下载约 415 MB（Linux 约 376 MB，仅一次）并只提取必需的 3 个运行库（`cudart` / `cublas` / `cublasLt`，SHA-256 校验，免 Python）。
@@ -24,7 +68,7 @@ irm https://raw.githubusercontent.com/Cerset/PascalForge/v0.2.0/scripts/patch.ps
 curl -fsSL https://raw.githubusercontent.com/Cerset/PascalForge/v0.2.0/scripts/patch.sh | bash
 ```
 
-> 原地安装会备份已有插件。Windows 按预置哈希校验 v0.2.0 DLL，Linux 按压缩包内清单校验插件。若目录中有 `llama-server`，脚本会检查 `--list-devices`，未检测到 `CUDA0` 时尝试回滚。没有现成 `llama.cpp` 也能直接运行：空目录会原地安装完整 `b13707` 包，非空目录会自动新建 `PascalForge-v0.2.0-b13707` 子目录，不改动原有文件。`patch` 与 `setup-cuda-runtime` 均支持环境变量 `PASCALFORGE_CN_MIRROR=1`（清华 PyPI 镜像）与 `PASCALFORGE_PROXY=http://host:port`；Windows 下若 `curl.exe` 下载失败会自动回退到走系统代理的 `Invoke-WebRequest`。
+> 原地安装会备份已有插件。Windows 按预置哈希校验 v0.2.0 DLL，Linux 按压缩包内清单校验插件。若目录中有 `llama-server`，脚本会检查 `--list-devices`，未检测到 `CUDA0` 时尝试回滚。没有现成 `llama.cpp` 也能直接运行：空目录会原地安装完整 `b13707` 包，非空目录会自动新建 `PascalForge-v0.2.0-b13707` 子目录，不改动原有文件（若同名子目录已存在且非空则会直接中止提示）。`patch` 与 `setup-cuda-runtime` 均支持环境变量 `PASCALFORGE_CN_MIRROR=1`（清华 PyPI 镜像）与 `PASCALFORGE_PROXY=http://host:port`；Windows 下若 `curl.exe` 下载失败会自动回退到走系统代理的 `Invoke-WebRequest`。
 
 ### 方式 B：直接下载预编译完整整合包
 
@@ -35,26 +79,7 @@ curl -fsSL https://raw.githubusercontent.com/Cerset/PascalForge/v0.2.0/scripts/p
 ### 验证与推荐参数
 运行 `.\llama-server.exe --list-devices`（Linux 为 `./llama-server --list-devices`）看到 `CUDA0: NVIDIA ...` 即生效，之后按原版 `llama.cpp` 正常使用：
 - **推荐默认 KV 缓存**（Gemma 2/3/4、Qwen、Llama）：`-fa on -ctk q8_0 -ctv q8_0`（`K8V8`）
-- **可选省显存 KV 缓存**：`-fa on -ctk q8_0 -ctv q4_0`（`K8V4` — 约省 25% KV 显存，质量权衡见下）
-
----
-
-## 实测表现（Windows x64 · 双 P104-100 · CUDA 12.6）
-
-| 场景 | 对照基线 | **PascalForge** | 变化 |
-|---|---:|---:|---:|
-| **对照未修改原版上游（历史 `b13171`，Gemma 4 26B 4K 预填充 / 解码）**¹ | `5,848 ms` / `35.89 t/s` | `3,643 ms` / `57.78 t/s` | **-37.7% / +61.0%** |
-| **Gemma 4 26B QAT `-sm tensor` `K8V4` `pp512`**（`0K` / `32K`，对照 Hardened `be3c4e0`）² | `490.7` / `310.0 t/s` | **`600.4` / `352.2 t/s`** | **+22.36% / +13.63%** |
-| **Gemma 4 26B QAT `-sm tensor` `K8V4` `tg128`**（`0K` / `32K`，对照 Hardened `be3c4e0`）² | `58.25` / `50.47 t/s` | **`58.31` / `50.47 t/s`** | **+0.10% / -0.01%** |
-| **Gemma 4 26B QAT `-sm layer` `K8V4` `tg128`**（`0K` / `32K` / `64K`，对照 Hardened `be3c4e0`）² | `61.64` / `50.34` / `43.86` | **`61.71` / `50.60` / `44.11 t/s`** | **+0.11% / +0.50% / +0.57%** |
-| **`Qwen3-0.6B`（`Q4_K_M`，`K8V8`，单卡）** `pp512` / `pp2048` / `tg128`（`0K–16K`）² | `9` 个测点 | **9/9 全项正增益** | **+0.13% ~ +2.86%** |
-| **K-quant / IQ4 / Q8 `MMVQ`**（`m=4096, k=14336`，`n=1`，对照 Hardened `be3c4e0`）² | `Q4_K`/`IQ4_NL`/`IQ4_XS`/`Q5_K`/`Q8_0`/`Q6_K` | 多行 `rpb=4` | **1.15×–1.24×** |
-| **Gemma 4 26B `-sm layer` `F16` KV `tg128`**（`16K` / `32K`，对照 Hardened `be3c4e0`）³ | `50.45` / `43.95 t/s` | **`51.58` / `45.90 t/s`** | **+2.24% / +4.42%** |
-| **算子微基准**（`CONV_2D` · `FA` `D=64/256`/奇 GQA/`F16` 解码 · `MoE`）³ | `39` 个 `CONV_2D` 形状 | `CONV_2D` 0.996×–2.007× | **最高 2.01× · 4.03× · 1.89×** |
-
-> ¹ 历史 `b13171` 相对未修改原版上游 `llama.cpp` 的对照结果（供整体加速参考，未在 `b13707` 上重跑）。² 测自最终发布版 `v0.2.0` DLL（`e37b7fe`，`ed2c6e16…`），对照优化前 `b13707` Hardened 基线快照（`be3c4e0`）。³ 测自内部快照 `5cf5a7a` 对照 `be3c4e0`，仅代表该快照。
->
-> **KV 缓存质量说明**（Gemma 4 26B 三段 KLD，对照历史 `b13603` F16 参考 logits，`HP=0`，与 `be3c4e0` 汇总指标一致）：`F16`（`PPL 58.921`，平均 KLD `0.1020`，Top-1 `88.24%`）、**推荐默认 `K8V8`**（`60.734`、`0.1178`、`87.26%`）、可选省显存 `K8V4`（`61.161`、`0.1964`、`82.63%`）。测试参数和结果见 [v0.2.0 变更记录](CHANGELOG.md#v020)。
+- **可选省显存 KV 缓存**：`-fa on -ctk q8_0 -ctv q4_0`（`K8V4` — 约省 25% KV 显存，质量权衡见上方折叠说明）
 
 ---
 

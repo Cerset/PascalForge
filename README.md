@@ -8,6 +8,50 @@ CUDA optimization patches and prebuilt binaries for [llama.cpp](https://github.c
 
 ---
 
+## Real-World Speedups (Windows x64 · Dual P104-100 · CUDA 12.6)
+
+> Compared to unmodified upstream `llama.cpp`, PascalForge delivers up to **+61%** faster Gemma 4 26B decode, **37.7%** faster 4K prompt processing, and **+39%** small-model decode via Pascal CUDA Graphs. On top of that, **`v0.2.0`** adds **+22.4%** dual-GPU tensor-parallel prefill and **1.15×–1.24×** K-quant/IQ4/Q8 mat-vec decode.
+
+### Overall Gain vs Unmodified Official `llama.cpp` (Historical `b13171` A/B)
+
+| Workload | Official `llama.cpp` | **PascalForge** | Speedup |
+|---|---:|---:|---:|
+| **Gemma 4 26B decode** (`4K` prompt, dual-GPU `K8V8`)¹ | `35.89 t/s` | **`57.78 t/s`** | **+61.0%** |
+| **Gemma 4 26B `4K` prompt latency** (dual-GPU `K8V8`)¹ | `5,848 ms` | **`3,643 ms`** | **37.7% faster** (`-2.2 s`) |
+| **Gemma 4 26B `6K` context** (prefill / decode, offline)¹ | `802` / `35.5 t/s` | **`1,097` / `55.3 t/s`** | **+36.7% / +55.6%** |
+| **`Qwen3-0.6B` single-GPU decode** (Pascal CUDA Graphs on vs off)² | `123.35 t/s` | **`171.64 t/s`** | **+39.2%** |
+| **`Q8_0` FlashAttention kernel** (`D=256` decode / prefill)¹ | `0.205` / `5.067 ms` | **`0.048` / `1.489 ms`** | **4.27× / 3.40×** |
+
+### Additional Gains New in `v0.2.0` (vs Pre-Wave-2 `b13707` Hardened Baseline `be3c4e0`)
+
+| New `v0.2.0` Optimization | Pre-Wave-2 `be3c4e0` | **PascalForge `v0.2.0`** | Gain |
+|---|---:|---:|---:|
+| **Dual-GPU `-sm tensor` prefill** (Gemma 4 26B `K8V4`, `0K` / `32K`)³ | `490.7` / `310.0 t/s` | **`600.4` / `352.2 t/s`** | **+22.4% / +13.6%** |
+| **Direct P2P AllReduce bandwidth** (also saves 32 MiB VRAM/GPU)³ | `0.77 GB/s` (host) | **`1.15 GB/s`** (direct P2P) | **1.49×** |
+| **K-quant / IQ4 / Q8 large-matrix decode** (`Q4_K`/`Q5_K`/`Q6_K`/`Q8_0`/`IQ4`)³ | Single-row MMVQ | Multi-row `rpb=4` | **1.15×–1.24×** |
+| **Gemma 4 26B `F16` KV long-context decode** (`16K` / `32K`)⁴ | `50.45` / `43.95 t/s` | **`51.58` / `45.90 t/s`** | **+2.2% / +4.4%** |
+| **Vision `CONV_2D` · Expanded `FA` (`D=64`/odd-GQA) · MoE**⁴ | Stock / prior path | Native `sm_61` path | **up to 2.01× · 4.03× · 1.89×** |
+
+> ¹ Historical `b13171` palindrome A/B vs unmodified upstream `llama.cpp` (not re-measured on `b13707`; see [BENCHMARK-REPORT.md](benchmarks/BENCHMARK-REPORT.md)). ² Historical `b13171` CUDA Graphs ablation ([RELIABILITY.md](benchmarks/RELIABILITY.md)). ³ Final shipped `v0.2.0` DLL (`e37b7fe`, `ed2c6e16…`) vs `be3c4e0`. ⁴ Internal snapshot `5cf5a7a` vs `be3c4e0` (snapshot results only).
+
+<details>
+<summary>Full regression checks & KV cache quality (KLD / PPL)</summary>
+
+- **Decode & small-model stability (`e37b7fe` vs `be3c4e0`)**:
+  - Gemma 4 26B QAT `-sm tensor` `K8V4` `tg128` (`0K` / `32K`): `58.25 → 58.31 t/s` (`+0.10%`), `50.47 → 50.47 t/s` (`-0.01%`)
+  - Gemma 4 26B QAT `-sm layer` `K8V4` `tg128` (`0K` / `32K` / `64K`): `61.64 → 61.71` (`+0.11%`), `50.34 → 50.60` (`+0.50%`), `43.86 → 44.11 t/s` (`+0.57%`)
+  - `Qwen3-0.6B` (`Q4_K_M`, `K8V8`, GPU 0, `pp512` / `pp2048` / `tg128`, `0K–16K`): **9/9 points positive** (`+0.13%` to `+2.86%`)
+  - `CONV_2D` (39 shapes, `5cf5a7a` vs `be3c4e0`): `0.996×–2.007×`
+- **KV Cache Quality** (Gemma 4 26B 3-chunk KLD vs historical `b13603` F16 reference, `HP=0`, summary-identical to `be3c4e0`):
+  - `F16`: `PPL 58.921`, Mean KLD `0.1020`, Top-1 `88.24%`
+  - **`K8V8` (recommended default)**: `PPL 60.734`, Mean KLD `0.1178`, Top-1 `87.26%`
+  - `K8V4` (optional VRAM-saving): `PPL 61.161`, Mean KLD `0.1964`, Top-1 `82.63%`
+- Full settings and test records: [v0.2.0 Changelog](CHANGELOG.md#v020).
+
+</details>
+
+---
+
 ## Quick Start (No Build, No 3 GB CUDA Toolkit Required)
 
 Requires an R580-branch or Pascal-compatible NVIDIA driver. If CUDA 12.6–12.9 runtime libraries are missing, the helper scripts download ~415 MB on Windows (~376 MB on Linux) once from official NVIDIA PyPI wheels and extract only the 3 required libraries (`cudart` / `cublas` / `cublasLt`, SHA-256 verified, no Python needed).
@@ -24,7 +68,7 @@ irm https://raw.githubusercontent.com/Cerset/PascalForge/v0.2.0/scripts/patch.ps
 curl -fsSL https://raw.githubusercontent.com/Cerset/PascalForge/v0.2.0/scripts/patch.sh | bash
 ```
 
-> In-place installs back up the existing plugin. Windows checks the v0.2.0 DLL against a pinned hash; Linux checks the plugin against the bundled manifest. When `llama-server` is present, the installer checks `--list-devices` and attempts rollback if `CUDA0` is missing. No existing `llama.cpp` folder? Running the command anywhere is safe: an empty folder installs the full `b13707` bundle in place, and any other folder creates a `PascalForge-v0.2.0-b13707` subfolder without touching existing files. Both `patch` and `setup-cuda-runtime` honor `PASCALFORGE_CN_MIRROR=1` (Tsinghua PyPI mirror) and `PASCALFORGE_PROXY=http://host:port`; on Windows, downloads automatically fall back from `curl.exe` to PowerShell `Invoke-WebRequest` (which honors the Windows system proxy).
+> In-place installs back up the existing plugin. Windows checks the v0.2.0 DLL against a pinned hash; Linux checks the plugin against the bundled manifest. When `llama-server` is present, the installer checks `--list-devices` and attempts rollback if `CUDA0` is missing. No existing `llama.cpp` folder? Running the command anywhere is safe: an empty folder installs the full `b13707` bundle in place, and any other folder creates a `PascalForge-v0.2.0-b13707` subfolder without touching existing files (stopping if that subfolder already exists and is non-empty). Both `patch` and `setup-cuda-runtime` honor `PASCALFORGE_CN_MIRROR=1` (Tsinghua PyPI mirror) and `PASCALFORGE_PROXY=http://host:port`; on Windows, downloads automatically fall back from `curl.exe` to PowerShell `Invoke-WebRequest` (which honors the Windows system proxy).
 
 ### Option B: Download a prebuilt all-in-one bundle
 
@@ -35,26 +79,7 @@ Look for the full bundle or plugin for your platform on the [**v0.2.0 release pa
 ### Verify & Recommended Flags
 Run `.\llama-server.exe --list-devices` (Linux: `./llama-server --list-devices`) to confirm `CUDA0: NVIDIA ...` appears, then run `llama-server` / `llama-cli` / `llama-bench` as usual:
 - **Recommended default KV cache** (Gemma 2/3/4, Qwen, Llama): `-fa on -ctk q8_0 -ctv q8_0` (`K8V8`)
-- **Optional VRAM-saving KV cache**: `-fa on -ctk q8_0 -ctv q4_0` (`K8V4` — saves ~25% KV VRAM; see quality trade-off below)
-
----
-
-## Measured Gains (Windows x64 · Dual P104-100 · CUDA 12.6)
-
-| Workload | Baseline | **PascalForge** | Delta |
-|---|---:|---:|---:|
-| **Vs unmodified upstream (historical `b13171`, Gemma 4 26B 4K prompt / decode)**¹ | `5,848 ms` / `35.89 t/s` | `3,643 ms` / `57.78 t/s` | **-37.7% / +61.0%** |
-| **Gemma 4 26B QAT `-sm tensor` `K8V4` `pp512`** (`0K` / `32K`, vs Hardened `be3c4e0`)² | `490.7` / `310.0 t/s` | **`600.4` / `352.2 t/s`** | **+22.36% / +13.63%** |
-| **Gemma 4 26B QAT `-sm tensor` `K8V4` `tg128`** (`0K` / `32K`, vs Hardened `be3c4e0`)² | `58.25` / `50.47 t/s` | **`58.31` / `50.47 t/s`** | **+0.10% / -0.01%** |
-| **Gemma 4 26B QAT `-sm layer` `K8V4` `tg128`** (`0K` / `32K` / `64K`, vs Hardened `be3c4e0`)² | `61.64` / `50.34` / `43.86` | **`61.71` / `50.60` / `44.11 t/s`** | **+0.11% / +0.50% / +0.57%** |
-| **`Qwen3-0.6B` (`Q4_K_M`, `K8V8`, GPU 0)** `pp512` / `pp2048` / `tg128` (`0K–16K`)² | `9` test points | **9/9 points positive** | **+0.13% to +2.86%** |
-| **K-quant / IQ4 / Q8 `MMVQ`** (`m=4096, k=14336`, `n=1`, vs Hardened `be3c4e0`)² | `Q4_K`/`IQ4_NL`/`IQ4_XS`/`Q5_K`/`Q8_0`/`Q6_K` | Multi-row `rpb=4` | **1.15×–1.24×** |
-| **Gemma 4 26B `-sm layer` `F16` KV `tg128`** (`16K` / `32K`, vs Hardened `be3c4e0`)³ | `50.45` / `43.95 t/s` | **`51.58` / `45.90 t/s`** | **+2.24% / +4.42%** |
-| **Operator microbenches** (`CONV_2D` · `FA` `D=64/256`/odd-GQA/`F16` dec · `MoE`)³ | `39` `CONV_2D` shapes | `CONV_2D` 0.996×–2.007× | **up to 2.01× · 4.03× · 1.89×** |
-
-> ¹ Historical `b13171` A/B against unmodified upstream `llama.cpp` (shown as overall reference; not re-measured on `b13707`). ² Measured on the final shipped `v0.2.0` DLL (`e37b7fe`, `ed2c6e16…`) against the pre-Wave-2 `b13707` Hardened baseline (`be3c4e0`). ³ Measured on internal snapshot `5cf5a7a` against `be3c4e0` (snapshot results only).
->
-> **KV Cache Quality Note** (Gemma 4 26B 3-chunk KLD vs historical `b13603` F16 reference, `HP=0`, summary-identical to `be3c4e0`): `F16` (`PPL 58.921`, Mean KLD `0.1020`, Top-1 `88.24%`), **`K8V8` default** (`60.734`, `0.1178`, `87.26%`), `K8V4` optional (`61.161`, `0.1964`, `82.63%`). See the [v0.2.0 test settings and results](CHANGELOG.md#v020).
+- **Optional VRAM-saving KV cache**: `-fa on -ctk q8_0 -ctv q4_0` (`K8V4` — saves ~25% KV VRAM; see KLD quality note above)
 
 ---
 
